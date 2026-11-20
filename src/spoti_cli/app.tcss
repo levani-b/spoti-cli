@@ -1,0 +1,47 @@
+NowPlaying {
+    align: center middle;
+    background: #101510;
+    color: #d7e3d1;
+}
+
+#player {
+    width: 100%;
+    max-width: 54;
+    height: auto;
+    border: solid #708869;
+    padding: 1 2;
+}
+
+#heading {
+    color: #a8d68e;
+    text-style: bold;
+    margin-bottom: 1;
+}
+
+#track-title {
+    text-style: bold;
+}
+
+#track-title, #track-artist {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#playback-status {
+    color: #a8d68e;
+    margin-top: 1;
+}
+
+#progress, #progress Bar {
+    width: 100%;
+}
+
+#progress Bar > .bar--bar {
+    color: #a8d68e;
+    background: #344433;
+}
+
+Footer {
+    background: #182218;
+    color: #d7e3d1;
+}
