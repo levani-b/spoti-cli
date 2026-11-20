@@ -20,6 +20,12 @@ class NowPlaying(Screen[None]):
         Binding("n", "send_playback('next')", "Next"),
         Binding("b", "send_playback('previous')", "Previous"),
         Binding("s", "send_playback('seek')", "Restart"),
+        Binding("plus", "send_playback('volume_up')", "Volume Up"),
+        Binding("minus", "send_playback('volume_down')", "Volume Down"),
+        Binding("h", "send_playback('seek_back')", "Seek Back"),
+        Binding("l", "send_playback('seek_forward')", "Seek Forward"),
+        Binding("S", "send_playback('toggle_shuffle')", "Shuffle"),
+        Binding("R", "send_playback('cycle_repeat')", "Repeat"),
         Binding("r", "refresh_spotify", "Connect/Retry"),
     ]
 
@@ -56,21 +62,26 @@ class NowPlaying(Screen[None]):
                     id="progress",
                 )
                 yield Static(id="playback-time")
+                if isinstance(self.playback, LivePlayback):
+                    yield Static(id="playback-modes")
             shortcuts = (
                 "[p] Play/Pause   [q] Quit"
                 if isinstance(self.playback, FakePlayback)
                 else (
                     "[p] Play/Pause   [n] Next   [b] Previous\n"
-                    "[s] Restart   [r] Connect/Retry   [q] Quit"
+                    "[s] Restart   [h/l] Seek ±5s   [+/-] Volume\n"
+                    "[S] Shuffle   [R] Repeat   [r] Connect   [q] Quit"
                 )
             )
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
-        self.set_class(event.size.height < 18, "compact")
+        minimum_height = 20 if isinstance(self.playback, LivePlayback) else 17
+        self.set_class(event.size.height < minimum_height, "compact")
 
     def on_mount(self) -> None:
         self.refresh_playback()
+        self._show_playback_modes()
         self.set_interval(0.25, self.refresh_playback)
         if isinstance(self.playback, LivePlayback):
             self._request_refresh()
@@ -128,9 +139,26 @@ class NowPlaying(Screen[None]):
             bar.update(total=track.duration if track else 1)
             self._shown_position = -1
             self.refresh_playback()
+            self._show_playback_modes()
         finally:
             if command is None:
                 self._refreshing = False
+
+    def _show_playback_modes(self) -> None:
+        if not isinstance(self.playback, LivePlayback):
+            return
+        snapshot = self.playback.snapshot
+        volume = shuffle = repeat = "—"
+        if snapshot:
+            if snapshot.volume is not None:
+                volume = f"{snapshot.volume}%"
+            if snapshot.shuffle is not None:
+                shuffle = "On" if snapshot.shuffle else "Off"
+            if snapshot.repeat is not None:
+                repeat = snapshot.repeat.title()
+        self.query_one("#playback-modes", Static).update(
+            f"Vol {volume}  Shuffle {shuffle}  Repeat {repeat}"
+        )
 
     def refresh_playback(self) -> None:
         track = self.playback.track

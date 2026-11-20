@@ -14,6 +14,19 @@ class PlaybackCommand(StrEnum):
     NEXT = "next"
     PREVIOUS = "previous"
     RESTART = "seek"
+    VOLUME_UP = "volume_up"
+    VOLUME_DOWN = "volume_down"
+    SEEK_BACK = "seek_back"
+    SEEK_FORWARD = "seek_forward"
+    TOGGLE_SHUFFLE = "toggle_shuffle"
+    CYCLE_REPEAT = "cycle_repeat"
+    VOLUME = "volume"
+    SHUFFLE = "shuffle"
+    REPEAT = "repeat"
+
+
+PlaybackValue = int | bool | str | None
+REPEAT_MODES = {"off": "context", "context": "track", "track": "off"}
 
 
 @dataclass(frozen=True)
@@ -31,6 +44,11 @@ class PlaybackSnapshot:
     is_playing: bool
     device_restricted: bool = False
     disallowed: frozenset[PlaybackCommand] = frozenset()
+    volume: int | None = None
+    supports_volume: bool = False
+    shuffle: bool | None = None
+    repeat: str | None = None
+    disallowed_repeat: frozenset[str] = frozenset()
 
 
 class LivePlayback:
@@ -38,7 +56,7 @@ class LivePlayback:
         self,
         fetch: Callable[[], Awaitable[PlaybackSnapshot | None]] | None = None,
         sign_in: Callable[[], Awaitable[None]] | None = None,
-        send: Callable[[PlaybackCommand], Awaitable[None]] | None = None,
+        send: Callable[[PlaybackCommand, PlaybackValue], Awaitable[None]] | None = None,
     ) -> None:
         self.fetch = fetch
         self.sign_in = sign_in
@@ -103,16 +121,22 @@ class LivePlayback:
                     PlaybackCommand.PAUSE if self.is_playing else PlaybackCommand.PLAY
                 )
             previous = self.snapshot
-            if previous and (
-                previous.device_restricted or command in previous.disallowed
-            ):
-                self.message = (
-                    "Spotify does not allow that action on the current device or track."
-                )
-                return
             previous_position = self.position
             try:
-                await self.send(command)
+                command, value = self._command_target(command)
+                if previous and (
+                    previous.device_restricted or command in previous.disallowed
+                ):
+                    raise SpotifyError(
+                        "Spotify does not allow that action on the current device or track."
+                    )
+                if (
+                    command is PlaybackCommand.VOLUME
+                    and previous
+                    and value == previous.volume
+                ):
+                    return
+                await self.send(command, value)
             except SpotifyError as error:
                 if isinstance(error, PlaybackUncertain):
                     self._needs_refresh = True
@@ -121,18 +145,62 @@ class LivePlayback:
 
             self._needs_refresh = True
             if await self._refresh() and self._awaiting_update(
-                command, previous, previous_position
+                command, previous, previous_position, value
             ):
                 # Spotify can acknowledge a write before its player snapshot catches up.
                 await asyncio.sleep(0.25)
                 self._needs_refresh = True
                 await self._refresh()
 
+    def _command_target(
+        self, command: PlaybackCommand
+    ) -> tuple[PlaybackCommand, PlaybackValue]:
+        if command not in (
+            PlaybackCommand.VOLUME_UP,
+            PlaybackCommand.VOLUME_DOWN,
+            PlaybackCommand.SEEK_BACK,
+            PlaybackCommand.SEEK_FORWARD,
+            PlaybackCommand.TOGGLE_SHUFFLE,
+            PlaybackCommand.CYCLE_REPEAT,
+        ):
+            return command, None
+        snapshot = self.snapshot
+        if snapshot is None:
+            raise SpotifyError(
+                "No active Spotify playback. Open Spotify and start playback."
+            )
+        if command in (PlaybackCommand.VOLUME_UP, PlaybackCommand.VOLUME_DOWN):
+            if not snapshot.supports_volume or snapshot.volume is None:
+                raise SpotifyError(
+                    "The current Spotify device does not support volume control."
+                )
+            step = 5 if command is PlaybackCommand.VOLUME_UP else -5
+            return PlaybackCommand.VOLUME, min(100, max(0, snapshot.volume + step))
+        if command in (PlaybackCommand.SEEK_BACK, PlaybackCommand.SEEK_FORWARD):
+            step = 5000 if command is PlaybackCommand.SEEK_FORWARD else -5000
+            # Stay just inside the track so seeking forward cannot advance playback.
+            last_ms = max(0, round(snapshot.track.duration * 1000) - 1)
+            return PlaybackCommand.RESTART, min(
+                last_ms, max(0, int(self.position * 1000) + step)
+            )
+        if command is PlaybackCommand.TOGGLE_SHUFFLE:
+            if snapshot.shuffle is None:
+                raise SpotifyError("Spotify did not report the current shuffle state.")
+            return PlaybackCommand.SHUFFLE, not snapshot.shuffle
+        if snapshot.repeat is None:
+            raise SpotifyError("Spotify did not report the current repeat mode.")
+        target = REPEAT_MODES[snapshot.repeat]
+        changed_modes = {snapshot.repeat, target} - {"off"}
+        if changed_modes & snapshot.disallowed_repeat:
+            raise SpotifyError("Spotify does not allow that repeat change.")
+        return PlaybackCommand.REPEAT, target
+
     def _awaiting_update(
         self,
         command: PlaybackCommand,
         previous: PlaybackSnapshot | None,
         position: float,
+        value: PlaybackValue,
     ) -> bool:
         current = self.snapshot
         if current is None:
@@ -140,7 +208,16 @@ class LivePlayback:
         if command in (PlaybackCommand.PLAY, PlaybackCommand.PAUSE):
             return current.is_playing != (command is PlaybackCommand.PLAY)
         if command is PlaybackCommand.RESTART:
-            return current.position > 1
+            if previous is not None and current.track != previous.track:
+                return False
+            target = value / 1000 if isinstance(value, int) else 0
+            return abs(current.position - target) > 1
+        if command is PlaybackCommand.VOLUME:
+            return current.volume != value
+        if command is PlaybackCommand.SHUFFLE:
+            return current.shuffle != value
+        if command is PlaybackCommand.REPEAT:
+            return current.repeat != value
         return (
             previous is not None
             and current.track == previous.track

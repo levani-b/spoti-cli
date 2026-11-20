@@ -2,7 +2,13 @@ from math import isfinite
 
 import httpx
 
-from ..playback import PlaybackCommand, PlaybackSnapshot, Track
+from ..playback import (
+    REPEAT_MODES,
+    PlaybackCommand,
+    PlaybackSnapshot,
+    PlaybackValue,
+    Track,
+)
 from .auth import SpotifyAuth
 from .errors import PlaybackUncertain, RateLimited, SignInRequired, SpotifyError
 
@@ -13,6 +19,13 @@ ACTION_NAMES = {
     PlaybackCommand.NEXT: "skipping_next",
     PlaybackCommand.PREVIOUS: "skipping_prev",
     PlaybackCommand.RESTART: "seeking",
+    PlaybackCommand.SHUFFLE: "toggling_shuffle",
+}
+COMMAND_PARAMS = {
+    PlaybackCommand.RESTART: "position_ms",
+    PlaybackCommand.VOLUME: "volume_percent",
+    PlaybackCommand.SHUFFLE: "state",
+    PlaybackCommand.REPEAT: "state",
 }
 
 
@@ -44,6 +57,9 @@ class SpotifyClient:
             device = data.get("device") or {}
             actions = data.get("actions") or {}
             disallows = actions.get("disallows", actions)
+            volume = device.get("volume_percent")
+            shuffle = data.get("shuffle_state")
+            repeat = data.get("repeat_state")
             return PlaybackSnapshot(
                 Track(title, artist, duration, item.get("uri")),
                 max(0, min(position, duration)),
@@ -54,23 +70,39 @@ class SpotifyClient:
                     for command, name in ACTION_NAMES.items()
                     if disallows.get(name) is True
                 ),
+                volume=volume if type(volume) is int and 0 <= volume <= 100 else None,
+                supports_volume=device.get("supports_volume") is True,
+                shuffle=shuffle if isinstance(shuffle, bool) else None,
+                repeat=repeat
+                if isinstance(repeat, str) and repeat in REPEAT_MODES
+                else None,
+                disallowed_repeat=frozenset(
+                    mode
+                    for mode in ("context", "track")
+                    if disallows.get(f"toggling_repeat_{mode}") is True
+                ),
             )
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             raise SpotifyError(
                 "Spotify returned invalid playback information."
             ) from None
 
-    async def send_command(self, command: PlaybackCommand) -> None:
+    async def send_command(
+        self, command: PlaybackCommand, value: PlaybackValue = None
+    ) -> None:
         method = (
             "POST"
             if command in (PlaybackCommand.NEXT, PlaybackCommand.PREVIOUS)
             else "PUT"
         )
-        params = {"position_ms": 0} if command is PlaybackCommand.RESTART else None
+        if command is PlaybackCommand.RESTART and value is None:
+            value = 0
+        param = COMMAND_PARAMS.get(command)
+        params = {param: value} if param is not None and value is not None else None
         await self._player_request(method, f"{PLAYER_URL}/{command}", params)
 
     async def _player_request(
-        self, method: str, url: str, params: dict[str, int] | None = None
+        self, method: str, url: str, params: dict[str, int | bool | str] | None = None
     ) -> httpx.Response:
         modify = method != "GET"
         token = await self.auth.access_token(modify=modify)
@@ -137,7 +169,11 @@ class SpotifyClient:
             return None
 
     async def _request(
-        self, method: str, url: str, token: str, params: dict[str, int] | None
+        self,
+        method: str,
+        url: str,
+        token: str,
+        params: dict[str, int | bool | str] | None,
     ) -> httpx.Response:
         try:
             return await self.http.request(

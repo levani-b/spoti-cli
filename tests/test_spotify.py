@@ -361,3 +361,118 @@ async def test_command_refreshes_a_rejected_access_token_once(tmp_path) -> None:
         client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
         await client.send_command(PlaybackCommand.NEXT)
     assert requests == ["/v1/me/player/next", "/api/token", "/v1/me/player/next"]
+
+
+async def test_extended_playback_keyboard_controls(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, SCOPE))
+    volume, position, shuffle, repeat = 98, 2000, False, "off"
+    commands = []
+
+    def respond(request):
+        nonlocal volume, position, shuffle, repeat
+        if request.method == "GET":
+            return player_response(
+                playing=False,
+                position_ms=position,
+                device={"volume_percent": volume, "supports_volume": True},
+                shuffle_state=shuffle,
+                repeat_state=repeat,
+            )
+        assert request.method == "PUT"
+        action = request.url.path.removeprefix("/v1/me/player/")
+        params = dict(request.url.params)
+        commands.append((action, params))
+        if action == "volume":
+            volume = int(params["volume_percent"])
+        elif action == "seek":
+            position = int(params["position_ms"])
+        elif action == "shuffle":
+            shuffle = params["state"] == "true"
+        elif action == "repeat":
+            repeat = params["state"]
+        else:
+            pytest.fail(f"Unexpected command: {action}")
+        return httpx.Response(204)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        auth = SpotifyAuth(http, "client-id", store)
+        client = SpotifyClient(http, auth)
+        app = SpotiApp(
+            LivePlayback(client.get_playback, auth.sign_in, client.send_command)
+        )
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            modes = app.screen.query_one("#playback-modes", Static)
+            bar = app.screen.query_one("#progress", ProgressBar)
+            assert str(modes.render()) == "Vol 98%  Shuffle Off  Repeat Off"
+            for key, text in (
+                ("+", "Vol 100%"),
+                ("+", "Vol 100%"),
+                ("-", "Vol 95%"),
+                ("h", "Vol 95%"),
+                ("l", "Vol 95%"),
+                ("S", "Shuffle On"),
+                ("S", "Shuffle Off"),
+                ("R", "Repeat Context"),
+                ("R", "Repeat Track"),
+                ("R", "Repeat Off"),
+            ):
+                await pilot.press(key)
+                await app.workers.wait_for_complete()
+                assert text in str(modes.render())
+            assert bar.progress == 5
+
+            volume, position = 3, 178000
+            await pilot.press("r")
+            await app.workers.wait_for_complete()
+            await pilot.press("-", "l")
+            await app.workers.wait_for_complete()
+            assert "Vol 0%" in str(modes.render())
+            assert bar.progress == 179
+    assert commands == [
+        ("volume", {"volume_percent": "100"}),
+        ("volume", {"volume_percent": "95"}),
+        ("seek", {"position_ms": "0"}),
+        ("seek", {"position_ms": "5000"}),
+        ("shuffle", {"state": "true"}),
+        ("shuffle", {"state": "false"}),
+        ("repeat", {"state": "context"}),
+        ("repeat", {"state": "track"}),
+        ("repeat", {"state": "off"}),
+        ("volume", {"volume_percent": "0"}),
+        ("seek", {"position_ms": "179999"}),
+    ]
+
+
+async def test_unsupported_extended_actions_do_not_send_writes(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, SCOPE))
+
+    def respond(request):
+        assert request.method == "GET"
+        return player_response(
+            device={"volume_percent": 50, "supports_volume": False},
+            shuffle_state=False,
+            repeat_state="off",
+            actions={
+                "disallows": {
+                    "seeking": True,
+                    "toggling_shuffle": True,
+                    "toggling_repeat_context": True,
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        playback = LivePlayback(client.get_playback, send=client.send_command)
+        await playback.refresh()
+        for command, message in (
+            (PlaybackCommand.VOLUME_UP, "does not support volume control"),
+            (PlaybackCommand.SEEK_FORWARD, "does not allow"),
+            (PlaybackCommand.TOGGLE_SHUFFLE, "does not allow"),
+            (PlaybackCommand.CYCLE_REPEAT, "does not allow that repeat change"),
+        ):
+            await playback.command(command)
+            assert message in playback.message
