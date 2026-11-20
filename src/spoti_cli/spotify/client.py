@@ -1,4 +1,5 @@
 from math import isfinite
+from time import monotonic
 
 import httpx
 
@@ -13,6 +14,7 @@ from .auth import SpotifyAuth
 from .errors import PlaybackUncertain, RateLimited, SignInRequired, SpotifyError
 
 PLAYER_URL = "https://api.spotify.com/v1/me/player"
+SEARCH_URL = "https://api.spotify.com/v1/search"
 ACTION_NAMES = {
     PlaybackCommand.PLAY: "resuming",
     PlaybackCommand.PAUSE: "pausing",
@@ -33,9 +35,35 @@ class SpotifyClient:
     def __init__(self, http: httpx.AsyncClient, auth: SpotifyAuth) -> None:
         self.http = http
         self.auth = auth
+        self._retry_at = 0.0
+        self._rate_limit_message = ""
+
+    async def search_tracks(self, query: str) -> list[Track]:
+        response = await self._api_request(
+            "GET", SEARCH_URL, {"q": f"track:{query}", "type": "track", "limit": 10}
+        )
+        try:
+            items = response.json()["tracks"]["items"]
+            if not isinstance(items, list):
+                raise ValueError
+            return [
+                Track(
+                    item["name"],
+                    ", ".join(artist["name"] for artist in item["artists"])
+                    or "Unknown artist",
+                    item["duration_ms"] / 1000,
+                    item["uri"],
+                )
+                for item in items
+                if isinstance(item, dict)
+                and isinstance(item.get("uri"), str)
+                and item["uri"].startswith("spotify:track:")
+            ]
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise SpotifyError("Spotify returned invalid search results.") from None
 
     async def get_playback(self) -> PlaybackSnapshot | None:
-        response = await self._player_request("GET", PLAYER_URL)
+        response = await self._api_request("GET", PLAYER_URL)
         if response.status_code == 204:
             return None
 
@@ -99,17 +127,28 @@ class SpotifyClient:
             value = 0
         param = COMMAND_PARAMS.get(command)
         params = {param: value} if param is not None and value is not None else None
-        await self._player_request(method, f"{PLAYER_URL}/{command}", params)
+        body = (
+            {"uris": [value]}
+            if command is PlaybackCommand.PLAY and isinstance(value, str)
+            else None
+        )
+        await self._api_request(method, f"{PLAYER_URL}/{command}", params, body)
 
-    async def _player_request(
-        self, method: str, url: str, params: dict[str, int | bool | str] | None = None
+    async def _api_request(
+        self,
+        method: str,
+        url: str,
+        params: dict[str, int | bool | str] | None = None,
+        body: dict[str, list[str]] | None = None,
     ) -> httpx.Response:
+        if (remaining := self._retry_at - monotonic()) > 0:
+            raise RateLimited(remaining, self._rate_limit_message)
         modify = method != "GET"
         token = await self.auth.access_token(modify=modify)
-        response = await self._request(method, url, token, params)
+        response = await self._request(method, url, token, params, body)
         if response.status_code == 401:
             token = await self.auth.access_token(rejected=token, modify=modify)
-            response = await self._request(method, url, token, params)
+            response = await self._request(method, url, token, params, body)
         if response.is_success:
             return response
         if response.status_code == 401:
@@ -124,11 +163,14 @@ class SpotifyClient:
             except ValueError:
                 delay = 30
             delay = max(1, delay) if isfinite(delay) else 30
-            if reason == "QUOTA_EXCEEDED":
-                raise RateLimited(
-                    max(delay, 60), "Spotify Development Mode quota exhausted."
-                )
-            raise RateLimited(delay)
+            error = (
+                RateLimited(max(delay, 60), "Spotify Development Mode quota exhausted.")
+                if reason == "QUOTA_EXCEEDED"
+                else RateLimited(delay)
+            )
+            self._retry_at = monotonic() + error.retry_after
+            self._rate_limit_message = str(error)
+            raise error
         if modify:
             if response.status_code == 404 or reason == "NO_ACTIVE_DEVICE":
                 raise SpotifyError(
@@ -154,6 +196,10 @@ class SpotifyClient:
             raise SpotifyError(
                 f"Spotify rejected the playback command ({response.status_code})."
             )
+        if url == SEARCH_URL:
+            raise SpotifyError(
+                "Spotify could not search for tracks. Check your app access and retry."
+            )
         if response.status_code == 403:
             raise SpotifyError(
                 "Playback access denied. Check Spotify app access and permissions."
@@ -174,16 +220,24 @@ class SpotifyClient:
         url: str,
         token: str,
         params: dict[str, int | bool | str] | None,
+        body: dict[str, list[str]] | None,
     ) -> httpx.Response:
         try:
             return await self.http.request(
-                method, url, params=params, headers={"Authorization": f"Bearer {token}"}
+                method,
+                url,
+                params=params,
+                json=body,
+                headers={"Authorization": f"Bearer {token}"},
             )
         except httpx.RequestError:
             if method != "GET":
                 raise PlaybackUncertain(
                     "Could not confirm the Spotify command. Playback will refresh."
                 ) from None
-            raise SpotifyError(
-                "Cannot reach Spotify. Playback will retry automatically."
-            ) from None
+            message = (
+                "Cannot reach Spotify. Submit your search to retry."
+                if url == SEARCH_URL
+                else "Cannot reach Spotify. Playback will retry automatically."
+            )
+            raise SpotifyError(message) from None

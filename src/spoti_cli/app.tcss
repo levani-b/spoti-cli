@@ -1,4 +1,4 @@
-NowPlaying {
+NowPlaying, Search {
     align: center top;
     overflow-y: auto;
     background: #17171e;
@@ -57,4 +57,60 @@ NowPlaying.compact #artwork-pixels {
 #progress Bar > .bar--bar {
     color: #b8cc91;
     background: #3b4037;
+}
+
+#search-panel {
+    width: 100%;
+    max-width: 64;
+    height: 100%;
+    border: double #b9aa7e;
+}
+
+#search-header, #mini-player {
+    padding: 0 1;
+    color: #b8cc91;
+    text-style: bold;
+}
+
+#search-header {
+    border-bottom: double #b9aa7e;
+    text-align: center;
+}
+
+#search-query {
+    background: #17171e;
+    color: #e2d5ae;
+    border: none;
+}
+
+#search-query:focus {
+    background: #24272a;
+}
+
+#search-status, #search-shortcuts {
+    height: auto;
+    min-height: 1;
+    padding: 0 1;
+}
+
+#search-status {
+    color: #b8cc91;
+}
+
+#search-results {
+    height: 1fr;
+    background: #17171e;
+    color: #e2d5ae;
+    border: none;
+}
+
+#search-results > .option-list--option-highlighted {
+    background: #3b4037;
+    color: #e2d5ae;
+}
+
+#mini-player {
+    border-top: double #b9aa7e;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
 }

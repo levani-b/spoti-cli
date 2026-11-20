@@ -110,12 +110,17 @@ class LivePlayback:
             self._handle_error(error)
             return False
 
-    async def command(self, command: PlaybackCommand) -> None:
+    async def play_track(self, track_uri: str) -> bool:
+        return await self.command(PlaybackCommand.PLAY, track_uri=track_uri)
+
+    async def command(
+        self, command: PlaybackCommand, *, track_uri: str | None = None
+    ) -> bool:
         async with self._lock:
             if self.send is None or self.needs_sign_in or monotonic() < self._retry_at:
-                return
+                return False
             if self._needs_refresh and not await self._refresh():
-                return
+                return False
             if command is PlaybackCommand.TOGGLE:
                 command = (
                     PlaybackCommand.PAUSE if self.is_playing else PlaybackCommand.PLAY
@@ -124,8 +129,11 @@ class LivePlayback:
             previous_position = self.position
             try:
                 command, value = self._command_target(command)
+                if track_uri is not None:
+                    value = track_uri
                 if previous and (
-                    previous.device_restricted or command in previous.disallowed
+                    previous.device_restricted
+                    or (track_uri is None and command in previous.disallowed)
                 ):
                     raise SpotifyError(
                         "Spotify does not allow that action on the current device or track."
@@ -135,13 +143,13 @@ class LivePlayback:
                     and previous
                     and value == previous.volume
                 ):
-                    return
+                    return False
                 await self.send(command, value)
             except SpotifyError as error:
                 if isinstance(error, PlaybackUncertain):
                     self._needs_refresh = True
                 self._handle_error(error)
-                return
+                return False
 
             self._needs_refresh = True
             if await self._refresh() and self._awaiting_update(
@@ -151,6 +159,7 @@ class LivePlayback:
                 await asyncio.sleep(0.25)
                 self._needs_refresh = True
                 await self._refresh()
+            return True
 
     def _command_target(
         self, command: PlaybackCommand
@@ -206,6 +215,8 @@ class LivePlayback:
         if current is None:
             return True
         if command in (PlaybackCommand.PLAY, PlaybackCommand.PAUSE):
+            if command is PlaybackCommand.PLAY and isinstance(value, str):
+                return not current.is_playing or current.track.uri != value
             return current.is_playing != (command is PlaybackCommand.PLAY)
         if command is PlaybackCommand.RESTART:
             if previous is not None and current.track != previous.track:

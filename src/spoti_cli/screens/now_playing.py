@@ -7,6 +7,7 @@ from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
+from .search import Search, TrackSearch
 
 
 def format_time(seconds: int) -> str:
@@ -27,11 +28,18 @@ class NowPlaying(Screen[None]):
         Binding("S", "send_playback('toggle_shuffle')", "Shuffle"),
         Binding("R", "send_playback('cycle_repeat')", "Repeat"),
         Binding("r", "refresh_spotify", "Connect/Retry"),
+        Binding("slash", "open_search", "Search"),
     ]
 
-    def __init__(self, playback: FakePlayback | LivePlayback) -> None:
+    def __init__(
+        self,
+        playback: FakePlayback | LivePlayback,
+        search_tracks: TrackSearch | None = None,
+    ) -> None:
         super().__init__()
         self.playback = playback
+        self.search_tracks = search_tracks
+        self._shown_snapshot = None
         self._shown_position = -1
         self._shown_status = ""
         self._refreshing = False
@@ -73,10 +81,13 @@ class NowPlaying(Screen[None]):
                     "[S] Shuffle   [R] Repeat   [r] Connect   [q] Quit"
                 )
             )
+            if self.search_tracks is not None:
+                shortcuts += "\n[/] Search"
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
         minimum_height = 20 if isinstance(self.playback, LivePlayback) else 17
+        minimum_height += self.search_tracks is not None
         self.set_class(event.size.height < minimum_height, "compact")
 
     def on_mount(self) -> None:
@@ -94,6 +105,8 @@ class NowPlaying(Screen[None]):
             return self.playback.send is not None
         if action == "refresh_spotify":
             return isinstance(self.playback, LivePlayback)
+        if action == "open_search":
+            return self.search_tracks is not None
         return True
 
     def action_toggle_playback(self) -> None:
@@ -110,8 +123,16 @@ class NowPlaying(Screen[None]):
     def action_refresh_spotify(self) -> None:
         self._request_refresh(interactive=True)
 
+    def action_open_search(self) -> None:
+        if isinstance(self.playback, LivePlayback) and self.search_tracks is not None:
+            self.app.push_screen(Search(self.playback, self.search_tracks))
+
     def _request_refresh(self, interactive: bool = False) -> None:
-        if isinstance(self.playback, LivePlayback) and not self._refreshing:
+        if (
+            isinstance(self.playback, LivePlayback)
+            and not self._refreshing
+            and self.app.screen is self
+        ):
             self._refreshing = True
             self._fetch_playback(self.playback, interactive)
 
@@ -130,16 +151,7 @@ class NowPlaying(Screen[None]):
                 await playback.refresh(interactive)
             else:
                 await playback.command(command)
-            track = playback.track
-            self.query_one("#track-title", Static).update(track.title if track else "—")
-            self.query_one("#track-artist", Static).update(
-                track.artist if track else "—"
-            )
-            bar = self.query_one("#progress", ProgressBar)
-            bar.update(total=track.duration if track else 1)
-            self._shown_position = -1
             self.refresh_playback()
-            self._show_playback_modes()
         finally:
             if command is None:
                 self._refreshing = False
@@ -162,6 +174,20 @@ class NowPlaying(Screen[None]):
 
     def refresh_playback(self) -> None:
         track = self.playback.track
+        if (
+            isinstance(self.playback, LivePlayback)
+            and self.playback.snapshot is not self._shown_snapshot
+        ):
+            self._shown_snapshot = self.playback.snapshot
+            self.query_one("#track-title", Static).update(track.title if track else "—")
+            self.query_one("#track-artist", Static).update(
+                track.artist if track else "—"
+            )
+            self.query_one("#progress", ProgressBar).update(
+                total=track.duration if track else 1
+            )
+            self._shown_position = -1
+            self._show_playback_modes()
         status = "▶ Playing" if self.playback.is_playing else "Ⅱ Paused"
         if isinstance(self.playback, LivePlayback) and self.playback.message:
             message = self.playback.message
