@@ -1,25 +1,48 @@
 NowPlaying {
-    align: center middle;
-    background: #101510;
-    color: #d7e3d1;
+    align: center top;
+    overflow-y: auto;
+    background: #17171e;
+    color: #e2d5ae;
 }
 
 #player {
     width: 100%;
     max-width: 54;
     height: auto;
-    border: solid #708869;
-    padding: 1 2;
+    border: double #b9aa7e;
 }
 
-#heading {
-    color: #a8d68e;
-    text-style: bold;
-    margin-bottom: 1;
+#header, #artwork, #track-info {
+    height: auto;
+    border-bottom: double #b9aa7e;
 }
 
-#track-title {
+#header, #artwork Static, #shortcuts {
+    text-align: center;
+}
+
+#header, #track-title {
     text-style: bold;
+}
+
+#artwork-pixels {
+    color: #8398b2;
+}
+
+#artwork-label {
+    color: #b9aa7e;
+}
+
+NowPlaying.compact #artwork-pixels {
+    display: none;
+}
+
+#track-info, #shortcuts {
+    padding: 0 1;
+}
+
+#heading, #playback-status {
+    color: #b8cc91;
 }
 
 #track-title, #track-artist {
@@ -27,21 +50,11 @@ NowPlaying {
     text-overflow: ellipsis;
 }
 
-#playback-status {
-    color: #a8d68e;
-    margin-top: 1;
-}
-
 #progress, #progress Bar {
     width: 100%;
 }
 
 #progress Bar > .bar--bar {
-    color: #a8d68e;
-    background: #344433;
-}
-
-Footer {
-    background: #182218;
-    color: #d7e3d1;
+    color: #b8cc91;
+    background: #3b4037;
 }

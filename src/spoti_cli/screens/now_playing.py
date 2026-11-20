@@ -1,10 +1,12 @@
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.events import Resize
 from textual.screen import Screen
-from textual.widgets import Footer, ProgressBar, Static
+from textual.widgets import ProgressBar, Static
 
-from ..playback import FakePlayback
+from ..playback import FakePlayback, LivePlayback
 
 
 def format_time(seconds: int) -> str:
@@ -13,49 +15,116 @@ def format_time(seconds: int) -> str:
 
 
 class NowPlaying(Screen[None]):
-    BINDINGS = [Binding("p", "toggle_playback", "Play/Pause")]
+    BINDINGS = [
+        Binding("p", "toggle_playback", "Play/Pause"),
+        Binding("r", "refresh_spotify", "Connect/Retry"),
+    ]
 
-    def __init__(self, playback: FakePlayback) -> None:
+    def __init__(self, playback: FakePlayback | LivePlayback) -> None:
         super().__init__()
         self.playback = playback
         self._shown_position = -1
         self._shown_status = ""
+        self._refreshing = False
 
     def compose(self) -> ComposeResult:
         track = self.playback.track
         with Vertical(id="player"):
-            yield Static("NOW PLAYING", id="heading")
-            yield Static(track.title, id="track-title", markup=False)
-            yield Static(track.artist, id="track-artist", markup=False)
-            yield Static(id="playback-status")
-            yield ProgressBar(
-                total=track.duration,
-                show_percentage=False,
-                show_eta=False,
-                id="progress",
+            yield Static("spoti-cli", id="header")
+            with Vertical(id="artwork"):
+                yield Static(
+                    "░▒▓████▓▒░\n▓██░▒▒░██▓\n░▒▓████▓▒░",
+                    id="artwork-pixels",
+                )
+                yield Static("Album artwork placeholder", id="artwork-label")
+            with Vertical(id="track-info"):
+                yield Static("Now Playing", id="heading")
+                yield Static(
+                    track.title if track else "—", id="track-title", markup=False
+                )
+                yield Static(
+                    track.artist if track else "—", id="track-artist", markup=False
+                )
+                yield Static(id="playback-status", markup=False)
+                yield ProgressBar(
+                    total=track.duration if track else 1,
+                    show_percentage=False,
+                    show_eta=False,
+                    id="progress",
+                )
+                yield Static(id="playback-time")
+            shortcuts = (
+                "[p] Play/Pause   [q] Quit"
+                if isinstance(self.playback, FakePlayback)
+                else "[r] Connect/Retry   [q] Quit"
             )
-            yield Static(id="playback-time")
-        yield Footer()
+            yield Static(shortcuts, id="shortcuts", markup=False)
+
+    def on_resize(self, event: Resize) -> None:
+        self.set_class(event.size.height < 17, "compact")
 
     def on_mount(self) -> None:
         self.refresh_playback()
         self.set_interval(0.25, self.refresh_playback)
+        if isinstance(self.playback, LivePlayback):
+            self._request_refresh()
+            self.set_interval(5, self._request_refresh)
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "toggle_playback":
+            return isinstance(self.playback, FakePlayback)
+        if action == "refresh_spotify":
+            return isinstance(self.playback, LivePlayback)
+        return True
 
     def action_toggle_playback(self) -> None:
-        self.playback.toggle()
-        self.refresh_playback()
+        if isinstance(self.playback, FakePlayback):
+            self.playback.toggle()
+            self.refresh_playback()
+
+    def action_refresh_spotify(self) -> None:
+        self._request_refresh(interactive=True)
+
+    def _request_refresh(self, interactive: bool = False) -> None:
+        if isinstance(self.playback, LivePlayback) and not self._refreshing:
+            self._refreshing = True
+            self._fetch_playback(self.playback, interactive)
+
+    @work
+    async def _fetch_playback(self, playback: LivePlayback, interactive: bool) -> None:
+        try:
+            if interactive and playback.needs_sign_in:
+                playback.message = "Complete Spotify sign-in in your browser…"
+                self.refresh_playback()
+            await playback.refresh(interactive)
+            track = playback.track
+            self.query_one("#track-title", Static).update(track.title if track else "—")
+            self.query_one("#track-artist", Static).update(
+                track.artist if track else "—"
+            )
+            bar = self.query_one("#progress", ProgressBar)
+            bar.update(total=track.duration if track else 1)
+            self._shown_position = -1
+            self.refresh_playback()
+        finally:
+            self._refreshing = False
 
     def refresh_playback(self) -> None:
+        track = self.playback.track
         status = "▶ Playing" if self.playback.is_playing else "Ⅱ Paused"
+        if isinstance(self.playback, LivePlayback) and self.playback.message:
+            message = self.playback.message
+            status = f"{status} (last known) · {message}" if track else message
         if status != self._shown_status:
             self.query_one("#playback-status", Static).update(status)
             self._shown_status = status
 
         position = int(self.playback.position)
         if position != self._shown_position:
-            duration = self.playback.track.duration
             self.query_one("#progress", ProgressBar).update(progress=position)
             self.query_one("#playback-time", Static).update(
-                f"{format_time(position)} / {format_time(duration)}"
+                f"{format_time(position)} / {format_time(int(track.duration))}"
+                if track
+                else "— / —"
             )
             self._shown_position = position

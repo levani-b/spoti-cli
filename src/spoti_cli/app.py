@@ -1,8 +1,14 @@
+import asyncio
+import os
+
+import httpx
 from textual.app import App
 from textual.binding import Binding
 
-from .playback import FakePlayback
+from .playback import FakePlayback, LivePlayback
 from .screens.now_playing import NowPlaying
+from .spotify.auth import SpotifyAuth, TokenStore
+from .spotify.client import SpotifyClient
 
 
 class SpotiApp(App[None]):
@@ -11,7 +17,7 @@ class SpotiApp(App[None]):
     ENABLE_COMMAND_PALETTE = False
     BINDINGS = [Binding("q", "quit", "Quit")]
 
-    def __init__(self, playback: FakePlayback | None = None) -> None:
+    def __init__(self, playback: FakePlayback | LivePlayback | None = None) -> None:
         super().__init__()
         self.playback = playback if playback is not None else FakePlayback()
 
@@ -20,4 +26,15 @@ class SpotiApp(App[None]):
 
 
 def main() -> None:
-    SpotiApp().run()
+    asyncio.run(run_live())
+
+
+async def run_live() -> None:
+    client_id = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
+    async with httpx.AsyncClient(timeout=httpx.Timeout(8, connect=3)) as http:
+        playback = LivePlayback()
+        if client_id:
+            auth = SpotifyAuth(http, client_id, TokenStore(client_id))
+            client = SpotifyClient(http, auth)
+            playback = LivePlayback(client.get_playback, auth.sign_in)
+        await SpotiApp(playback).run_async()
