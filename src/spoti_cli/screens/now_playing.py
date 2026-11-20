@@ -7,7 +7,7 @@ from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
-from .search import Search, TrackSearch
+from .search import CatalogSearch, Search
 
 
 def format_time(seconds: int) -> str:
@@ -34,11 +34,11 @@ class NowPlaying(Screen[None]):
     def __init__(
         self,
         playback: FakePlayback | LivePlayback,
-        search_tracks: TrackSearch | None = None,
+        search_catalog: CatalogSearch | None = None,
     ) -> None:
         super().__init__()
         self.playback = playback
-        self.search_tracks = search_tracks
+        self.search_catalog = search_catalog
         self._shown_snapshot = None
         self._shown_position = -1
         self._shown_status = ""
@@ -81,13 +81,13 @@ class NowPlaying(Screen[None]):
                     "[S] Shuffle   [R] Repeat   [r] Connect   [q] Quit"
                 )
             )
-            if self.search_tracks is not None:
+            if self.search_catalog is not None:
                 shortcuts += "\n[/] Search"
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
         minimum_height = 20 if isinstance(self.playback, LivePlayback) else 17
-        minimum_height += self.search_tracks is not None
+        minimum_height += self.search_catalog is not None
         self.set_class(event.size.height < minimum_height, "compact")
 
     def on_mount(self) -> None:
@@ -106,7 +106,7 @@ class NowPlaying(Screen[None]):
         if action == "refresh_spotify":
             return isinstance(self.playback, LivePlayback)
         if action == "open_search":
-            return self.search_tracks is not None
+            return self.search_catalog is not None
         return True
 
     def action_toggle_playback(self) -> None:
@@ -124,8 +124,8 @@ class NowPlaying(Screen[None]):
         self._request_refresh(interactive=True)
 
     def action_open_search(self) -> None:
-        if isinstance(self.playback, LivePlayback) and self.search_tracks is not None:
-            self.app.push_screen(Search(self.playback, self.search_tracks))
+        if isinstance(self.playback, LivePlayback) and self.search_catalog is not None:
+            self.app.push_screen(Search(self.playback, self.search_catalog))
 
     def _request_refresh(self, interactive: bool = False) -> None:
         if (

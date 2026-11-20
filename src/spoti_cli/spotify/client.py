@@ -12,6 +12,7 @@ from ..playback import (
 )
 from .auth import SpotifyAuth
 from .errors import PlaybackUncertain, RateLimited, SignInRequired, SpotifyError
+from .search import SearchCategory, SearchResult, parse_result
 
 PLAYER_URL = "https://api.spotify.com/v1/me/player"
 SEARCH_URL = "https://api.spotify.com/v1/search"
@@ -38,26 +39,19 @@ class SpotifyClient:
         self._retry_at = 0.0
         self._rate_limit_message = ""
 
-    async def search_tracks(self, query: str) -> list[Track]:
+    async def search(self, query: str, category: SearchCategory) -> list[SearchResult]:
+        term = f"track:{query}" if category is SearchCategory.TRACK else query
         response = await self._api_request(
-            "GET", SEARCH_URL, {"q": f"track:{query}", "type": "track", "limit": 10}
+            "GET", SEARCH_URL, {"q": term, "type": category, "limit": 10}
         )
         try:
-            items = response.json()["tracks"]["items"]
+            items = response.json()[f"{category}s"]["items"]
             if not isinstance(items, list):
                 raise ValueError
             return [
-                Track(
-                    item["name"],
-                    ", ".join(artist["name"] for artist in item["artists"])
-                    or "Unknown artist",
-                    item["duration_ms"] / 1000,
-                    item["uri"],
-                )
+                result
                 for item in items
-                if isinstance(item, dict)
-                and isinstance(item.get("uri"), str)
-                and item["uri"].startswith("spotify:track:")
+                if (result := parse_result(category, item)) is not None
             ]
         except (KeyError, TypeError, ValueError, OverflowError):
             raise SpotifyError("Spotify returned invalid search results.") from None
@@ -198,7 +192,7 @@ class SpotifyClient:
             )
         if url == SEARCH_URL:
             raise SpotifyError(
-                "Spotify could not search for tracks. Check your app access and retry."
+                "Spotify search failed. Check your app access and retry."
             )
         if response.status_code == 403:
             raise SpotifyError(

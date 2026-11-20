@@ -87,6 +87,16 @@ NowPlaying.compact #artwork-pixels {
     background: #24272a;
 }
 
+#search-tabs {
+    color: #b9aa7e;
+    background: #17171e;
+}
+
+#search-tabs Tab.-active {
+    color: #b8cc91;
+    text-style: bold;
+}
+
 #search-status, #search-shortcuts {
     height: auto;
     min-height: 1;
@@ -113,4 +123,24 @@ NowPlaying.compact #artwork-pixels {
     border-top: double #b9aa7e;
     text-wrap: nowrap;
     text-overflow: ellipsis;
+}
+
+#search-detail {
+    display: none;
+    height: 1fr;
+    padding: 0 1;
+}
+
+#detail-shortcuts {
+    color: #b8cc91;
+    margin-top: 1;
+}
+
+Search.show-detail #search-detail {
+    display: block;
+}
+
+Search.show-detail #search-query, Search.show-detail #search-status,
+Search.show-detail #search-results, Search.show-detail #search-shortcuts {
+    display: none;
 }
