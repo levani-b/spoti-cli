@@ -10,17 +10,29 @@ from textual.screen import Screen
 from textual.widgets import Input, OptionList, Static, Tab, Tabs
 from textual.widgets.option_list import Option
 
-from ..playback import LivePlayback
+from ..playback import ContextPlayback, LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
-from ..spotify.search import SearchCategory, SearchResult
+from ..spotify.search import (
+    ContextTrack,
+    ReleaseGroup,
+    ReleasePage,
+    SearchCategory,
+    SearchResult,
+    TrackPage,
+)
 
 CatalogSearch = Callable[[str, SearchCategory], Awaitable[list[SearchResult]]]
+ContextTracks = Callable[[str, int], Awaitable[TrackPage]]
+ArtistReleases = Callable[[str, ReleaseGroup, int], Awaitable[ReleasePage]]
 CATEGORIES = tuple(SearchCategory)
 
 
 class Search(Screen[None]):
     BINDINGS = [
         Binding("escape", "back", "Back"),
+        Binding("m", "more_tracks", "Load more / retry"),
+        Binding("a", "release_group('album')", "Albums"),
+        Binding("s", "release_group('single')", "Singles"),
         *(
             Binding(
                 str(index), f"category('{category}')", category.label, priority=True
@@ -29,16 +41,35 @@ class Search(Screen[None]):
         ),
     ]
 
-    def __init__(self, playback: LivePlayback, search_catalog: CatalogSearch) -> None:
+    def __init__(
+        self,
+        playback: LivePlayback,
+        search_catalog: CatalogSearch,
+        context_tracks: ContextTracks | None = None,
+        artist_releases: ArtistReleases | None = None,
+    ) -> None:
         super().__init__()
         self.playback = playback
         self.search_catalog = search_catalog
+        self.context_tracks = context_tracks
+        self.artist_releases = artist_releases
         self.category = SearchCategory.TRACK
         self._results: list[SearchResult] = []
-        self._marked_result: int | None = None
+        self._marked_results: dict[str | None, int] = {}
         self._search_id = 0
         self._playing = False
         self._mini_player = ""
+        self._detail_id = 0
+        self._context_uri: str | None = None
+        self._detail_tracks: list[ContextTrack] = []
+        self._next_offset: int | None = None
+        self._loading_tracks = False
+        self._artist: SearchResult | None = None
+        self._release_group = ReleaseGroup.ALBUM
+        self._releases: list[SearchResult] = []
+        self._release_uris: set[str] = set()
+        self._release_offset: int | None = None
+        self._loading_releases = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="search-panel"):
@@ -60,14 +91,24 @@ class Search(Screen[None]):
                 id="search-shortcuts",
                 markup=False,
             )
-            with VerticalScroll(id="search-detail"):
-                yield Static(id="detail-metadata", markup=False)
+            with Vertical(id="search-detail"):
+                with VerticalScroll(id="detail-info"):
+                    yield Static(id="detail-metadata", markup=False)
+                yield Static(id="detail-status", markup=False)
+                yield OptionList(id="detail-tracks")
+                yield Static(id="release-groups")
+                yield Static(id="release-status", markup=False)
+                yield OptionList(id="artist-releases")
                 yield Static(
                     "[Esc] Back to Search", id="detail-shortcuts", markup=False
                 )
             yield Static(id="mini-player", markup=False)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "more_tracks":
+            return self.has_class("browse-tracks") or self.has_class("browse-artist")
+        if action == "release_group":
+            return self.has_class("browse-artist")
         # Digits remain available for names such as 1979 while typing.
         return action != "category" or not isinstance(self.focused, Input)
 
@@ -81,17 +122,32 @@ class Search(Screen[None]):
         if category is self.category:
             return
         self.category = category
-        self.remove_class("show-detail")
+        self._close_detail()
         field = self.query_one(Input)
         field.placeholder = f"{category.title()} name"
         self._submit(field.value)
 
     def action_back(self) -> None:
-        if self.has_class("show-detail"):
-            self.remove_class("show-detail")
-            self.query_one(OptionList).focus()
+        if self.has_class("browse-tracks") and self._artist is not None:
+            self._detail_id += 1
+            self._loading_tracks = False
+            self.workers.cancel_group(self, "context-tracks")
+            self.remove_class("browse-tracks")
+            self._show_artist(self._artist)
+        elif self.has_class("show-detail"):
+            self._close_detail()
+            self.query_one("#search-results", OptionList).focus()
         else:
             self.app.pop_screen()
+
+    def _close_detail(self) -> None:
+        self.remove_class("show-detail", "browse-tracks", "browse-artist")
+        self._detail_id += 1
+        self._loading_tracks = False
+        self._loading_releases = False
+        self._artist = None
+        self.workers.cancel_group(self, "context-tracks")
+        self.workers.cancel_group(self, "artist-releases")
 
     def on_mount(self) -> None:
         self.query_one(Input).focus()
@@ -101,7 +157,7 @@ class Search(Screen[None]):
 
     def on_key(self, event: Key) -> None:
         if event.key == "down" and isinstance(self.focused, Input) and self._results:
-            self.query_one(OptionList).focus()
+            self.query_one("#search-results", OptionList).focus()
             event.stop()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -110,8 +166,8 @@ class Search(Screen[None]):
     def _submit(self, query: str) -> None:
         self._search_id += 1
         self._results = []
-        self._marked_result = None
-        self.query_one(OptionList).clear_options()
+        self._marked_results.pop("search-results", None)
+        self.query_one("#search-results", OptionList).clear_options()
         self._search(query.strip(), self.category, self._search_id)
 
     @work(exclusive=True, group="search")
@@ -138,7 +194,7 @@ class Search(Screen[None]):
             return
 
         self._results = matches
-        results = self.query_one(OptionList)
+        results = self.query_one("#search-results", OptionList)
         results.add_options(Option(self._result_prompt(result)) for result in matches)
         if matches:
             status.update("")
@@ -149,29 +205,51 @@ class Search(Screen[None]):
             status.update(f"No {category.label.lower()} found.")
 
     @staticmethod
-    def _result_prompt(result: SearchResult, marked: bool = False) -> Text:
-        marker = "> " if marked else "  "
+    def _result_prompt(result: SearchResult) -> Text:
         suffix = f" · {result.byline}" if result.byline else ""
-        return Text(f"{marker}{result.name}{suffix}")
+        return Text(f"  {result.name}{suffix}")
 
     def on_option_list_option_highlighted(
         self, event: OptionList.OptionHighlighted
     ) -> None:
         results = event.option_list
         highlighted = results.highlighted
-        if highlighted is None or highlighted == self._marked_result:
+        previous = self._marked_results.get(results.id)
+        if highlighted is None or highlighted == previous:
             return
-        if self._marked_result is not None:
-            previous = self._marked_result
-            results.replace_option_prompt_at_index(
-                previous, self._result_prompt(self._results[previous])
-            )
-        results.replace_option_prompt_at_index(
-            highlighted, self._result_prompt(self._results[highlighted], marked=True)
-        )
-        self._marked_result = highlighted
+        if previous is not None:
+            prompt = str(results.get_option_at_index(previous).prompt)
+            results.replace_option_prompt_at_index(previous, Text(f"  {prompt[2:]}"))
+        prompt = str(results.get_option_at_index(highlighted).prompt)
+        results.replace_option_prompt_at_index(highlighted, Text(f"> {prompt[2:]}"))
+        self._marked_results[results.id] = highlighted
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list.id == "artist-releases":
+            if event.option_index < len(self._releases):
+                album = self._releases[event.option_index]
+                self.remove_class("browse-artist")
+                self._show_detail(album, SearchCategory.ALBUM)
+                if self._loading_releases:
+                    self.query_one("#release-status", Static).update(
+                        "More releases available. Press m to load."
+                    )
+                self._loading_releases = False
+                self.workers.cancel_group(self, "artist-releases")
+            return
+        if event.option_list.id == "detail-tracks":
+            if event.option_index < len(self._detail_tracks) and self._context_uri:
+                track = self._detail_tracks[event.option_index]
+                if track.result.uri and not self._playing:
+                    target = ContextPlayback(
+                        self._context_uri, track.position, track.result.uri
+                    )
+                    self._playing = True
+                    self.query_one("#detail-status", Static).update(
+                        "Starting playback…"
+                    )
+                    self.app.run_worker(self._play_context(target, self._detail_id))
+            return
         if event.option_index >= len(self._results):
             return
         result = self._results[event.option_index]
@@ -182,19 +260,217 @@ class Search(Screen[None]):
             self.query_one("#search-status", Static).update("Starting playback…")
             self.app.run_worker(self._play_track(result.uri, self._search_id))
 
-    def _show_detail(self, result: SearchResult) -> None:
+    def _show_detail(
+        self, result: SearchResult, category: SearchCategory | None = None
+    ) -> None:
+        category = category or self.category
+        if category is SearchCategory.ARTIST:
+            self._artist = result
+            self._show_artist(result)
+            self._reset_releases(ReleaseGroup.ALBUM)
+            return
+        self._show_metadata(result, category)
+        self.add_class("browse-tracks")
+        self._detail_id += 1
+        self._context_uri = result.uri
+        self._detail_tracks = []
+        self._next_offset = 0
+        self._marked_results.pop("detail-tracks", None)
+        self.query_one("#detail-tracks", OptionList).clear_options()
+        self.query_one("#detail-shortcuts", Static).update(
+            "[↑/↓] Select  [Enter] Play  [m] More/Retry  [Esc] Back"
+        )
+        if self.context_tracks is None or result.uri is None:
+            self.query_one("#detail-status", Static).update("Track list unavailable.")
+        else:
+            self.action_more_tracks()
+
+    def _show_metadata(self, result: SearchResult, category: SearchCategory) -> None:
         metadata = [f"{label}: {value}" for label, value in result.metadata]
         lines = [
-            self.category.title(),
+            category.title(),
             result.name,
             "",
             *(metadata or ["No additional metadata available."]),
         ]
         self.query_one("#detail-metadata", Static).update("\n".join(lines))
         self.add_class("show-detail")
-        detail = self.query_one("#search-detail", VerticalScroll)
+        detail = self.query_one("#detail-info", VerticalScroll)
         detail.scroll_home(animate=False)
         detail.focus()
+
+    def _show_artist(self, artist: SearchResult) -> None:
+        self._show_metadata(artist, SearchCategory.ARTIST)
+        self.add_class("browse-artist")
+        self.query_one("#detail-shortcuts", Static).update(
+            "[↑/↓] Select  [Enter] Open  [m] More/Retry  [Esc] Back"
+        )
+        if self._releases:
+            self.query_one("#artist-releases", OptionList).focus()
+
+    def action_release_group(self, group: str) -> None:
+        selected = ReleaseGroup(group)
+        if selected is not self._release_group:
+            self._reset_releases(selected)
+
+    def _reset_releases(self, group: ReleaseGroup) -> None:
+        self._detail_id += 1
+        self.workers.cancel_group(self, "artist-releases")
+        self._release_group = group
+        self._releases.clear()
+        self._release_uris.clear()
+        self._release_offset = 0
+        self._loading_releases = False
+        self._marked_results.pop("artist-releases", None)
+        self.query_one("#artist-releases", OptionList).clear_options()
+        self.query_one("#release-groups", Static).update(
+            Text.assemble(
+                ("[a] Albums", "bold" if group is ReleaseGroup.ALBUM else ""),
+                "  ",
+                ("[s] Singles", "bold" if group is ReleaseGroup.SINGLE else ""),
+            )
+        )
+        if (
+            self.artist_releases is None
+            or self._artist is None
+            or self._artist.uri is None
+        ):
+            self.query_one("#release-status", Static).update(
+                "Artist releases unavailable."
+            )
+        else:
+            self._request_releases()
+
+    def _request_releases(self) -> None:
+        if (
+            self._loading_releases
+            or self._release_offset is None
+            or self._artist is None
+            or self._artist.uri is None
+            or self.artist_releases is None
+        ):
+            return
+        self._loading_releases = True
+        self._load_releases(
+            self._artist.uri, self._release_group, self._release_offset, self._detail_id
+        )
+
+    @work(exclusive=True, group="artist-releases")
+    async def _load_releases(
+        self, uri: str, group: ReleaseGroup, offset: int, detail_id: int
+    ) -> None:
+        status = self.query_one("#release-status", Static)
+        status.update(f"Loading {group.label.lower()}…")
+        try:
+            page = await self.artist_releases(uri, group, offset)
+        except SpotifyError as error:
+            if detail_id == self._detail_id:
+                message = str(error)
+                if isinstance(error, SignInRequired):
+                    self.playback.needs_sign_in = True
+                    message += " Return to Now Playing and press r to authorize."
+                status.update(message)
+            return
+        finally:
+            if detail_id == self._detail_id:
+                self._loading_releases = False
+        if detail_id != self._detail_id:
+            return
+        self._release_offset = page.next_offset
+        options = []
+        for release in page.releases:
+            if not release.uri or release.uri in self._release_uris:
+                continue
+            self._release_uris.add(release.uri)
+            self._releases.append(release)
+            date = dict(release.metadata).get("Released", "")
+            year = f" · {date[:4]}" if date[:4].isdigit() and len(date) >= 4 else ""
+            options.append(Option(Text(f"  {release.name}{year}")))
+        rows = self.query_one("#artist-releases", OptionList)
+        rows.add_options(options)
+        if page.next_offset is not None:
+            status.update("More releases available. Press m to load.")
+        else:
+            status.update("" if self._releases else f"No {group.label.lower()} found.")
+        if self._releases and rows.highlighted is None:
+            rows.highlighted = 0
+        if self._releases:
+            rows.focus()
+
+    def action_more_tracks(self) -> None:
+        if self.has_class("browse-artist"):
+            self._request_releases()
+            return
+        if (
+            self._loading_tracks
+            or self._next_offset is None
+            or self.context_tracks is None
+            or self._context_uri is None
+        ):
+            return
+        self._loading_tracks = True
+        self._load_tracks(self._context_uri, self._next_offset, self._detail_id)
+
+    @work(exclusive=True, group="context-tracks")
+    async def _load_tracks(self, uri: str, offset: int, detail_id: int) -> None:
+        status = self.query_one("#detail-status", Static)
+        status.update("Loading tracks…")
+        try:
+            page = await self.context_tracks(uri, offset)
+        except SpotifyError as error:
+            if detail_id == self._detail_id:
+                message = str(error)
+                if isinstance(error, SignInRequired):
+                    self.playback.needs_sign_in = True
+                    message += " Return to Now Playing and press r to authorize."
+                status.update(message)
+            return
+        finally:
+            if detail_id == self._detail_id:
+                self._loading_tracks = False
+        if detail_id != self._detail_id:
+            return
+        self._next_offset = page.next_offset
+        self._detail_tracks.extend(page.tracks)
+        rows = self.query_one("#detail-tracks", OptionList)
+        rows.add_options(
+            Option(self._result_prompt(track.result), disabled=not track.result.uri)
+            for track in page.tracks
+        )
+        if not self._detail_tracks:
+            status.update("No tracks found.")
+        elif not any(track.result.uri for track in self._detail_tracks):
+            status.update("No playable tracks on the loaded pages.")
+        else:
+            status.update(
+                "More tracks available. Press m to load."
+                if page.next_offset is not None
+                else ""
+            )
+            if (
+                rows.highlighted is None
+                or rows.get_option_at_index(rows.highlighted).disabled
+            ):
+                rows.highlighted = next(
+                    index
+                    for index, track in enumerate(self._detail_tracks)
+                    if track.result.uri
+                )
+            if offset == 0 or self.focused is not rows:
+                rows.focus()
+
+    async def _play_context(self, target: ContextPlayback, detail_id: int) -> None:
+        try:
+            accepted = await self.playback.play_track(target)
+            if self.app.screen is self:
+                self._show_playback()
+                if detail_id == self._detail_id:
+                    self.query_one("#detail-status", Static).update(
+                        self.playback.message
+                        or ("" if accepted else "Playback unavailable.")
+                    )
+        finally:
+            self._playing = False
 
     async def _play_track(self, uri: str, search_id: int) -> None:
         try:

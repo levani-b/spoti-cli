@@ -25,7 +25,14 @@ class PlaybackCommand(StrEnum):
     REPEAT = "repeat"
 
 
-PlaybackValue = int | bool | str | None
+@dataclass(frozen=True)
+class ContextPlayback:
+    uri: str
+    position: int
+    track_uri: str
+
+
+PlaybackValue = int | bool | str | ContextPlayback | None
 REPEAT_MODES = {"off": "context", "context": "track", "track": "off"}
 
 
@@ -49,6 +56,7 @@ class PlaybackSnapshot:
     shuffle: bool | None = None
     repeat: str | None = None
     disallowed_repeat: frozenset[str] = frozenset()
+    context_uri: str | None = None
 
 
 class LivePlayback:
@@ -110,11 +118,14 @@ class LivePlayback:
             self._handle_error(error)
             return False
 
-    async def play_track(self, track_uri: str) -> bool:
+    async def play_track(self, track_uri: str | ContextPlayback) -> bool:
         return await self.command(PlaybackCommand.PLAY, track_uri=track_uri)
 
     async def command(
-        self, command: PlaybackCommand, *, track_uri: str | None = None
+        self,
+        command: PlaybackCommand,
+        *,
+        track_uri: str | ContextPlayback | None = None,
     ) -> bool:
         async with self._lock:
             if self.send is None or self.needs_sign_in or monotonic() < self._retry_at:
@@ -215,6 +226,13 @@ class LivePlayback:
         if current is None:
             return True
         if command in (PlaybackCommand.PLAY, PlaybackCommand.PAUSE):
+            if isinstance(value, ContextPlayback):
+                return (
+                    not current.is_playing
+                    or current.track.uri != value.track_uri
+                    or current.context_uri not in (None, value.uri)
+                    or current.position > 1
+                )
             if command is PlaybackCommand.PLAY and isinstance(value, str):
                 return not current.is_playing or current.track.uri != value
             return current.is_playing != (command is PlaybackCommand.PLAY)

@@ -7,7 +7,7 @@ from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
-from .search import CatalogSearch, Search
+from .search import ArtistReleases, CatalogSearch, ContextTracks, Search
 
 
 def format_time(seconds: int) -> str:
@@ -35,10 +35,14 @@ class NowPlaying(Screen[None]):
         self,
         playback: FakePlayback | LivePlayback,
         search_catalog: CatalogSearch | None = None,
+        context_tracks: ContextTracks | None = None,
+        artist_releases: ArtistReleases | None = None,
     ) -> None:
         super().__init__()
         self.playback = playback
         self.search_catalog = search_catalog
+        self.context_tracks = context_tracks
+        self.artist_releases = artist_releases
         self._shown_snapshot = None
         self._shown_position = -1
         self._shown_status = ""
@@ -125,7 +129,14 @@ class NowPlaying(Screen[None]):
 
     def action_open_search(self) -> None:
         if isinstance(self.playback, LivePlayback) and self.search_catalog is not None:
-            self.app.push_screen(Search(self.playback, self.search_catalog))
+            self.app.push_screen(
+                Search(
+                    self.playback,
+                    self.search_catalog,
+                    self.context_tracks,
+                    self.artist_releases,
+                )
+            )
 
     def _request_refresh(self, interactive: bool = False) -> None:
         if (

@@ -131,6 +131,42 @@ NowPlaying.compact #artwork-pixels {
     padding: 0 1;
 }
 
+#detail-info {
+    height: 1fr;
+}
+
+#detail-status, #detail-tracks, #release-groups, #release-status, #artist-releases {
+    display: none;
+}
+
+Search.browse-tracks #detail-info, Search.browse-artist #detail-info {
+    height: auto;
+    max-height: 5;
+}
+
+Search.browse-tracks #detail-status, Search.browse-artist #release-status,
+Search.browse-artist #release-groups {
+    display: block;
+}
+
+Search.browse-tracks #detail-tracks, Search.browse-artist #artist-releases {
+    display: block;
+    height: 1fr;
+    background: #17171e;
+    color: #e2d5ae;
+    border: none;
+}
+
+#detail-tracks > .option-list--option-highlighted,
+#artist-releases > .option-list--option-highlighted {
+    background: #3b4037;
+    color: #e2d5ae;
+}
+
+#release-groups {
+    color: #b8cc91;
+}
+
 #detail-shortcuts {
     color: #b8cc91;
     margin-top: 1;

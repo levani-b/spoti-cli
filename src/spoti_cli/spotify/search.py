@@ -21,6 +21,33 @@ class SearchResult:
     metadata: tuple[tuple[str, str], ...] = ()
 
 
+@dataclass(frozen=True)
+class ContextTrack:
+    position: int
+    result: SearchResult
+
+
+@dataclass(frozen=True)
+class TrackPage:
+    tracks: list[ContextTrack]
+    next_offset: int | None
+
+
+class ReleaseGroup(StrEnum):
+    ALBUM = "album"
+    SINGLE = "single"
+
+    @property
+    def label(self) -> str:
+        return f"{self.title()}s"
+
+
+@dataclass(frozen=True)
+class ReleasePage:
+    releases: list[SearchResult]
+    next_offset: int | None
+
+
 def parse_result(category: SearchCategory, item: object) -> SearchResult | None:
     if not isinstance(item, dict) or not (name := _text(item.get("name"))):
         return None
@@ -47,9 +74,35 @@ def parse_result(category: SearchCategory, item: object) -> SearchResult | None:
         if isinstance(owner, dict):
             byline = _text(owner.get("display_name")) or _text(owner.get("id"))
         fields = (("Owner", byline), ("Description", _text(item.get("description"))))
+    uri = _text(item.get("uri"))
+    if not uri and (identifier := _text(item.get("id"))):
+        uri = f"spotify:{category}:{identifier}"
     return SearchResult(
-        name, byline, metadata=tuple((label, value) for label, value in fields if value)
+        name,
+        byline,
+        uri or None,
+        metadata=tuple((label, value) for label, value in fields if value),
     )
+
+
+def parse_context_track(item: object, position: int, playlist: bool) -> ContextTrack:
+    local = False
+    if playlist and isinstance(item, dict):
+        local = item.get("is_local") is True
+        item = item.get("item", item.get("track"))
+    if isinstance(item, dict):
+        result = parse_result(SearchCategory.TRACK, item)
+        if (
+            result
+            and not local
+            and item.get("is_local") is not True
+            and item.get("is_playable") is not False
+            and not item.get("restrictions")
+        ):
+            return ContextTrack(position, result)
+        name = _text(item.get("name")) or "Unavailable item"
+        return ContextTrack(position, SearchResult(f"{name} [unavailable]"))
+    return ContextTrack(position, SearchResult("Unavailable item"))
 
 
 def _text(value: object) -> str:

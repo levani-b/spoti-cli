@@ -7,7 +7,7 @@ from textual.binding import Binding
 
 from .playback import FakePlayback, LivePlayback
 from .screens.now_playing import NowPlaying
-from .screens.search import CatalogSearch
+from .screens.search import ArtistReleases, CatalogSearch, ContextTracks
 from .spotify.auth import SpotifyAuth, TokenStore
 from .spotify.client import SpotifyClient
 
@@ -22,13 +22,24 @@ class SpotiApp(App[None]):
         self,
         playback: FakePlayback | LivePlayback | None = None,
         search_catalog: CatalogSearch | None = None,
+        context_tracks: ContextTracks | None = None,
+        artist_releases: ArtistReleases | None = None,
     ) -> None:
         super().__init__()
         self.playback = playback if playback is not None else FakePlayback()
         self.search_catalog = search_catalog
+        self.context_tracks = context_tracks
+        self.artist_releases = artist_releases
 
     def on_mount(self) -> None:
-        self.push_screen(NowPlaying(self.playback, self.search_catalog))
+        self.push_screen(
+            NowPlaying(
+                self.playback,
+                self.search_catalog,
+                self.context_tracks,
+                self.artist_releases,
+            )
+        )
 
 
 def main() -> None:
@@ -40,6 +51,8 @@ async def run_live() -> None:
     async with httpx.AsyncClient(timeout=httpx.Timeout(8, connect=3)) as http:
         playback = LivePlayback()
         search_catalog = None
+        context_tracks = None
+        artist_releases = None
         if client_id:
             auth = SpotifyAuth(http, client_id, TokenStore(client_id))
             client = SpotifyClient(http, auth)
@@ -47,4 +60,8 @@ async def run_live() -> None:
                 client.get_playback, auth.sign_in, client.send_command
             )
             search_catalog = client.search
-        await SpotiApp(playback, search_catalog).run_async()
+            context_tracks = client.get_context_tracks
+            artist_releases = client.get_artist_releases
+        await SpotiApp(
+            playback, search_catalog, context_tracks, artist_releases
+        ).run_async()

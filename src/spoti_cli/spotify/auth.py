@@ -23,7 +23,8 @@ CALLBACK_PATH = "/callback"
 REDIRECT_URI = f"http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"
 READ_SCOPE = "user-read-playback-state"
 MODIFY_SCOPE = "user-modify-playback-state"
-SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE}"
+PLAYLIST_SCOPE = "playlist-read-private"
+SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE} {PLAYLIST_SCOPE}"
 
 
 @dataclass(frozen=True)
@@ -214,7 +215,11 @@ class SpotifyAuth:
             )
 
     async def access_token(
-        self, rejected: str | None = None, *, modify: bool = False
+        self,
+        rejected: str | None = None,
+        *,
+        modify: bool = False,
+        read_playlist: bool = False,
     ) -> str:
         async with self._lock:
             tokens = self._tokens or self.store.load()
@@ -222,6 +227,10 @@ class SpotifyAuth:
                 raise SignInRequired("Connect your Spotify account.")
             if modify and MODIFY_SCOPE not in tokens.scope.split():
                 raise SignInRequired("Press r to authorize playback controls.")
+            if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():
+                raise SignInRequired(
+                    "Spotify needs permission to read playlist tracks."
+                )
             if tokens.expires_at > time() + 30 and tokens.access_token != rejected:
                 self._tokens = tokens
                 return tokens.access_token
@@ -232,6 +241,10 @@ class SpotifyAuth:
             )
             if modify and MODIFY_SCOPE not in tokens.scope.split():
                 raise SignInRequired("Press r to authorize playback controls.")
+            if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():
+                raise SignInRequired(
+                    "Spotify needs permission to read playlist tracks."
+                )
             return tokens.access_token
 
     async def _exchange(

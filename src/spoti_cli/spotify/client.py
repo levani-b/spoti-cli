@@ -1,10 +1,12 @@
 from math import isfinite
 from time import monotonic
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
 from ..playback import (
     REPEAT_MODES,
+    ContextPlayback,
     PlaybackCommand,
     PlaybackSnapshot,
     PlaybackValue,
@@ -12,10 +14,21 @@ from ..playback import (
 )
 from .auth import SpotifyAuth
 from .errors import PlaybackUncertain, RateLimited, SignInRequired, SpotifyError
-from .search import SearchCategory, SearchResult, parse_result
+from .search import (
+    ReleaseGroup,
+    ReleasePage,
+    SearchCategory,
+    SearchResult,
+    TrackPage,
+    parse_context_track,
+    parse_result,
+)
 
 PLAYER_URL = "https://api.spotify.com/v1/me/player"
 SEARCH_URL = "https://api.spotify.com/v1/search"
+ALBUMS_URL = "https://api.spotify.com/v1/albums/"
+ARTISTS_URL = "https://api.spotify.com/v1/artists/"
+PLAYLISTS_URL = "https://api.spotify.com/v1/playlists/"
 ACTION_NAMES = {
     PlaybackCommand.PLAY: "resuming",
     PlaybackCommand.PAUSE: "pausing",
@@ -103,11 +116,80 @@ class SpotifyClient:
                     for mode in ("context", "track")
                     if disallows.get(f"toggling_repeat_{mode}") is True
                 ),
+                context_uri=(data.get("context") or {}).get("uri"),
             )
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
             raise SpotifyError(
                 "Spotify returned invalid playback information."
             ) from None
+
+    async def get_artist_releases(
+        self, uri: str, group: ReleaseGroup, offset: int = 0
+    ) -> ReleasePage:
+        prefix = "spotify:artist:"
+        identifier = uri.removeprefix(prefix)
+        if not uri.startswith(prefix) or not (
+            identifier.isascii() and identifier.isalnum()
+        ):
+            raise SpotifyError("Spotify did not provide a usable artist ID.")
+        response = await self._api_request(
+            "GET",
+            f"{ARTISTS_URL}{identifier}/albums",
+            {"include_groups": group, "limit": 10, "offset": offset},
+        )
+        items, next_offset = self._read_page(response, offset, "release list")
+        releases = [
+            result
+            for item in items
+            if (result := parse_result(SearchCategory.ALBUM, item)) is not None
+        ]
+        return ReleasePage(releases, next_offset)
+
+    async def get_context_tracks(self, uri: str, offset: int = 0) -> TrackPage:
+        prefix, kind, identifier = (uri.split(":") + ["", ""])[:3]
+        if (
+            prefix != "spotify"
+            or kind not in ("album", "playlist")
+            or not (
+                identifier.isascii()
+                and identifier.isalnum()
+                and uri == f"spotify:{kind}:{identifier}"
+            )
+        ):
+            raise SpotifyError("Spotify did not provide a usable album or playlist ID.")
+        playlist = kind == "playlist"
+        url = (
+            f"{PLAYLISTS_URL}{identifier}/items"
+            if playlist
+            else f"{ALBUMS_URL}{identifier}/tracks"
+        )
+        response = await self._api_request("GET", url, {"limit": 20, "offset": offset})
+        items, next_offset = self._read_page(response, offset, "track list")
+        return TrackPage(
+            [
+                parse_context_track(item, position, playlist)
+                for position, item in enumerate(items, offset)
+            ],
+            next_offset,
+        )
+
+    @staticmethod
+    def _read_page(
+        response: httpx.Response, offset: int, label: str
+    ) -> tuple[list, int | None]:
+        try:
+            data = response.json()
+            items = data["items"]
+            if not isinstance(items, list):
+                raise ValueError
+            next_offset = None
+            if next_page := data.get("next"):
+                next_offset = int(parse_qs(urlsplit(next_page).query)["offset"][0])
+                if next_offset <= offset:
+                    raise ValueError
+            return items, next_offset
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            raise SpotifyError(f"Spotify returned an invalid {label}.") from None
 
     async def send_command(
         self, command: PlaybackCommand, value: PlaybackValue = None
@@ -120,12 +202,20 @@ class SpotifyClient:
         if command is PlaybackCommand.RESTART and value is None:
             value = 0
         param = COMMAND_PARAMS.get(command)
-        params = {param: value} if param is not None and value is not None else None
-        body = (
-            {"uris": [value]}
-            if command is PlaybackCommand.PLAY and isinstance(value, str)
+        params = (
+            {param: value}
+            if param is not None and isinstance(value, (int, str))
             else None
         )
+        body = None
+        if command is PlaybackCommand.PLAY:
+            if isinstance(value, ContextPlayback):
+                body = {
+                    "context_uri": value.uri,
+                    "offset": {"position": value.position},
+                }
+            elif isinstance(value, str):
+                body = {"uris": [value]}
         await self._api_request(method, f"{PLAYER_URL}/{command}", params, body)
 
     async def _api_request(
@@ -133,15 +223,18 @@ class SpotifyClient:
         method: str,
         url: str,
         params: dict[str, int | bool | str] | None = None,
-        body: dict[str, list[str]] | None = None,
+        body: dict[str, object] | None = None,
     ) -> httpx.Response:
         if (remaining := self._retry_at - monotonic()) > 0:
             raise RateLimited(remaining, self._rate_limit_message)
         modify = method != "GET"
-        token = await self.auth.access_token(modify=modify)
+        read_playlist = method == "GET" and url.startswith(PLAYLISTS_URL)
+        token = await self.auth.access_token(modify=modify, read_playlist=read_playlist)
         response = await self._request(method, url, token, params, body)
         if response.status_code == 401:
-            token = await self.auth.access_token(rejected=token, modify=modify)
+            token = await self.auth.access_token(
+                rejected=token, modify=modify, read_playlist=read_playlist
+            )
             response = await self._request(method, url, token, params, body)
         if response.is_success:
             return response
@@ -194,6 +287,25 @@ class SpotifyClient:
             raise SpotifyError(
                 "Spotify search failed. Check your app access and retry."
             )
+        if read_playlist and response.status_code == 403:
+            if (
+                "insufficient_scope"
+                in response.headers.get("WWW-Authenticate", "").lower()
+            ):
+                raise SignInRequired(
+                    "Spotify needs permission to read playlist tracks."
+                )
+            raise SpotifyError(
+                "Spotify only provides tracks for playlists you own or collaborate on."
+            )
+        if url.startswith(ARTISTS_URL):
+            raise SpotifyError(
+                f"Spotify could not load artist releases ({response.status_code})."
+            )
+        if read_playlist or url.startswith(ALBUMS_URL):
+            raise SpotifyError(
+                f"Spotify could not load these tracks ({response.status_code})."
+            )
         if response.status_code == 403:
             raise SpotifyError(
                 "Playback access denied. Check Spotify app access and permissions."
@@ -214,7 +326,7 @@ class SpotifyClient:
         url: str,
         token: str,
         params: dict[str, int | bool | str] | None,
-        body: dict[str, list[str]] | None,
+        body: dict[str, object] | None,
     ) -> httpx.Response:
         try:
             return await self.http.request(
@@ -228,6 +340,14 @@ class SpotifyClient:
             if method != "GET":
                 raise PlaybackUncertain(
                     "Could not confirm the Spotify command. Playback will refresh."
+                ) from None
+            if url.startswith(ARTISTS_URL):
+                raise SpotifyError(
+                    "Cannot reach Spotify. Press m to retry loading releases."
+                ) from None
+            if url.startswith((ALBUMS_URL, PLAYLISTS_URL)):
+                raise SpotifyError(
+                    "Cannot reach Spotify. Press m to retry loading tracks."
                 ) from None
             message = (
                 "Cannot reach Spotify. Submit your search to retry."
