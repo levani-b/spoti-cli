@@ -21,7 +21,9 @@ CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8888
 CALLBACK_PATH = "/callback"
 REDIRECT_URI = f"http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"
-SCOPE = "user-read-playback-state"
+READ_SCOPE = "user-read-playback-state"
+MODIFY_SCOPE = "user-modify-playback-state"
+SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE}"
 
 
 @dataclass(frozen=True)
@@ -29,6 +31,7 @@ class Tokens:
     access_token: str
     refresh_token: str
     expires_at: float
+    scope: str = READ_SCOPE
 
 
 class TokenStore:
@@ -64,9 +67,10 @@ class TokenStore:
             )
             if not isinstance(access, str) or not isinstance(refresh, str):
                 return None
-            return (
-                Tokens(access, refresh, float(expiry)) if access and refresh else None
-            )
+            scope = data.get("scope", READ_SCOPE)
+            if not isinstance(scope, str) or not access or not refresh:
+                return None
+            return Tokens(access, refresh, float(expiry), scope)
         except (FileNotFoundError, KeyError, TypeError, ValueError):
             return None
         except OSError:
@@ -209,20 +213,30 @@ class SpotifyAuth:
                 }
             )
 
-    async def access_token(self, rejected: str | None = None) -> str:
+    async def access_token(
+        self, rejected: str | None = None, *, modify: bool = False
+    ) -> str:
         async with self._lock:
             tokens = self._tokens or self.store.load()
             if tokens is None:
                 raise SignInRequired("Connect your Spotify account.")
+            if modify and MODIFY_SCOPE not in tokens.scope.split():
+                raise SignInRequired("Press r to authorize playback controls.")
             if tokens.expires_at > time() + 30 and tokens.access_token != rejected:
                 self._tokens = tokens
                 return tokens.access_token
-            return await self._exchange(
+            tokens = await self._exchange(
                 {"grant_type": "refresh_token", "refresh_token": tokens.refresh_token},
                 tokens.refresh_token,
+                tokens.scope,
             )
+            if modify and MODIFY_SCOPE not in tokens.scope.split():
+                raise SignInRequired("Press r to authorize playback controls.")
+            return tokens.access_token
 
-    async def _exchange(self, form: dict[str, str], refresh_token: str = "") -> str:
+    async def _exchange(
+        self, form: dict[str, str], refresh_token: str = "", scope: str = SCOPE
+    ) -> Tokens:
         try:
             response = await self.http.post(
                 f"{ACCOUNTS}/api/token", data={**form, "client_id": self.client_id}
@@ -254,9 +268,12 @@ class SpotifyAuth:
                 or not refresh
             ):
                 raise ValueError
-            tokens = Tokens(access, refresh, time() + int(data["expires_in"]))
+            scope = data.get("scope", scope)
+            if not isinstance(scope, str):
+                raise ValueError
+            tokens = Tokens(access, refresh, time() + int(data["expires_in"]), scope)
         except (TypeError, ValueError, KeyError, OverflowError):
             raise SpotifyError("Spotify returned an invalid token response.") from None
         self.store.save(tokens)
         self._tokens = tokens
-        return tokens.access_token
+        return tokens

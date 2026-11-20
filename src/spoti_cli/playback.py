@@ -1,8 +1,19 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from enum import StrEnum
 from time import monotonic
 
-from .spotify.errors import RateLimited, SignInRequired, SpotifyError
+from .spotify.errors import PlaybackUncertain, RateLimited, SignInRequired, SpotifyError
+
+
+class PlaybackCommand(StrEnum):
+    TOGGLE = "toggle"
+    PLAY = "play"
+    PAUSE = "pause"
+    NEXT = "next"
+    PREVIOUS = "previous"
+    RESTART = "seek"
 
 
 @dataclass(frozen=True)
@@ -10,6 +21,7 @@ class Track:
     title: str
     artist: str
     duration: float
+    uri: str | None = None
 
 
 @dataclass(frozen=True)
@@ -17,6 +29,8 @@ class PlaybackSnapshot:
     track: Track
     position: float
     is_playing: bool
+    device_restricted: bool = False
+    disallowed: frozenset[PlaybackCommand] = frozenset()
 
 
 class LivePlayback:
@@ -24,9 +38,11 @@ class LivePlayback:
         self,
         fetch: Callable[[], Awaitable[PlaybackSnapshot | None]] | None = None,
         sign_in: Callable[[], Awaitable[None]] | None = None,
+        send: Callable[[PlaybackCommand], Awaitable[None]] | None = None,
     ) -> None:
         self.fetch = fetch
         self.sign_in = sign_in
+        self.send = send
         self.snapshot: PlaybackSnapshot | None = None
         self.message = (
             "Connecting to Spotify…" if fetch else "Set SPOTIFY_CLIENT_ID to connect."
@@ -34,6 +50,8 @@ class LivePlayback:
         self.needs_sign_in = False
         self._measured_at = 0.0
         self._retry_at = 0.0
+        self._lock = asyncio.Lock()
+        self._needs_refresh = False
 
     @property
     def track(self) -> Track | None:
@@ -51,10 +69,16 @@ class LivePlayback:
         return min(self.snapshot.track.duration, self.snapshot.position + elapsed)
 
     async def refresh(self, interactive: bool = False) -> None:
+        if self._lock.locked():
+            return
+        async with self._lock:
+            await self._refresh(interactive)
+
+    async def _refresh(self, interactive: bool = False) -> bool:
         if self.fetch is None or monotonic() < self._retry_at:
-            return
+            return False
         if self.needs_sign_in and not interactive:
-            return
+            return False
         try:
             if self.needs_sign_in and self.sign_in is not None:
                 await self.sign_in()
@@ -62,14 +86,73 @@ class LivePlayback:
             self.snapshot = await self.fetch()
             self._measured_at = monotonic()
             self.message = "" if self.snapshot else "No active playback"
-        except SignInRequired as error:
-            self.needs_sign_in = True
-            self.snapshot = None
-            self.message = str(error)
+            self._needs_refresh = False
+            return True
         except SpotifyError as error:
-            self.message = str(error)
-            if isinstance(error, RateLimited):
-                self._retry_at = monotonic() + error.retry_after
+            self._handle_error(error)
+            return False
+
+    async def command(self, command: PlaybackCommand) -> None:
+        async with self._lock:
+            if self.send is None or self.needs_sign_in or monotonic() < self._retry_at:
+                return
+            if self._needs_refresh and not await self._refresh():
+                return
+            if command is PlaybackCommand.TOGGLE:
+                command = (
+                    PlaybackCommand.PAUSE if self.is_playing else PlaybackCommand.PLAY
+                )
+            previous = self.snapshot
+            if previous and (
+                previous.device_restricted or command in previous.disallowed
+            ):
+                self.message = (
+                    "Spotify does not allow that action on the current device or track."
+                )
+                return
+            previous_position = self.position
+            try:
+                await self.send(command)
+            except SpotifyError as error:
+                if isinstance(error, PlaybackUncertain):
+                    self._needs_refresh = True
+                self._handle_error(error)
+                return
+
+            self._needs_refresh = True
+            if await self._refresh() and self._awaiting_update(
+                command, previous, previous_position
+            ):
+                # Spotify can acknowledge a write before its player snapshot catches up.
+                await asyncio.sleep(0.25)
+                self._needs_refresh = True
+                await self._refresh()
+
+    def _awaiting_update(
+        self,
+        command: PlaybackCommand,
+        previous: PlaybackSnapshot | None,
+        position: float,
+    ) -> bool:
+        current = self.snapshot
+        if current is None:
+            return True
+        if command in (PlaybackCommand.PLAY, PlaybackCommand.PAUSE):
+            return current.is_playing != (command is PlaybackCommand.PLAY)
+        if command is PlaybackCommand.RESTART:
+            return current.position > 1
+        return (
+            previous is not None
+            and current.track == previous.track
+            and current.position >= position - 1
+        )
+
+    def _handle_error(self, error: SpotifyError) -> None:
+        self.message = str(error)
+        if isinstance(error, SignInRequired):
+            self.needs_sign_in = True
+        if isinstance(error, RateLimited):
+            self._retry_at = monotonic() + error.retry_after
 
 
 class FakePlayback:

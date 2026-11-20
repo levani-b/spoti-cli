@@ -36,5 +36,7 @@ async def run_live() -> None:
         if client_id:
             auth = SpotifyAuth(http, client_id, TokenStore(client_id))
             client = SpotifyClient(http, auth)
-            playback = LivePlayback(client.get_playback, auth.sign_in)
+            playback = LivePlayback(
+                client.get_playback, auth.sign_in, client.send_command
+            )
         await SpotiApp(playback).run_async()

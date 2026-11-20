@@ -2,7 +2,7 @@
 
 ## Textual player setup
 
-The Textual player reads playback from an existing Spotify session. Create an
+The Textual player reads and controls playback on an active Spotify device. Create an
 app with Web API access in the Spotify Developer Dashboard and register
 `http://127.0.0.1:8888/callback` as a redirect URI. For Development Mode, the
 app owner needs Spotify Premium and other users must be allowlisted.
@@ -12,7 +12,10 @@ export SPOTIFY_CLIENT_ID=your_client_id
 uv run --locked spoti-cli
 ```
 
-Press `r` to open browser sign-in or retry a connection, and `q` to quit.
+Press `r` to sign in or retry, `p` to play or pause, `n` for next,
+`b` for previous, `s` to restart the track, and `q` to quit.
+Playback controls require Spotify Premium. If you previously authorized
+read-only access, press `r` when prompted to grant playback control.
 The Textual player uses PKCE and stores its tokens under
 `~/.local/state/spoti-cli/`. The setup below applies to the legacy CLI.
 

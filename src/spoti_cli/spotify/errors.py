@@ -6,6 +6,10 @@ class SignInRequired(SpotifyError):
     """The user needs to authorize Spoti CLI in their browser."""
 
 
+class PlaybackUncertain(SpotifyError):
+    """Spotify may have applied a command before the connection failed."""
+
+
 class RateLimited(SpotifyError):
     def __init__(
         self,

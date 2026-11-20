@@ -6,7 +6,7 @@ from textual.events import Resize
 from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
-from ..playback import FakePlayback, LivePlayback
+from ..playback import FakePlayback, LivePlayback, PlaybackCommand
 
 
 def format_time(seconds: int) -> str:
@@ -17,6 +17,9 @@ def format_time(seconds: int) -> str:
 class NowPlaying(Screen[None]):
     BINDINGS = [
         Binding("p", "toggle_playback", "Play/Pause"),
+        Binding("n", "send_playback('next')", "Next"),
+        Binding("b", "send_playback('previous')", "Previous"),
+        Binding("s", "send_playback('seek')", "Restart"),
         Binding("r", "refresh_spotify", "Connect/Retry"),
     ]
 
@@ -56,12 +59,15 @@ class NowPlaying(Screen[None]):
             shortcuts = (
                 "[p] Play/Pause   [q] Quit"
                 if isinstance(self.playback, FakePlayback)
-                else "[r] Connect/Retry   [q] Quit"
+                else (
+                    "[p] Play/Pause   [n] Next   [b] Previous\n"
+                    "[s] Restart   [r] Connect/Retry   [q] Quit"
+                )
             )
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
-        self.set_class(event.size.height < 17, "compact")
+        self.set_class(event.size.height < 18, "compact")
 
     def on_mount(self) -> None:
         self.refresh_playback()
@@ -71,8 +77,10 @@ class NowPlaying(Screen[None]):
             self.set_interval(5, self._request_refresh)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
-        if action == "toggle_playback":
-            return isinstance(self.playback, FakePlayback)
+        if action in ("toggle_playback", "send_playback"):
+            if isinstance(self.playback, FakePlayback):
+                return action == "toggle_playback"
+            return self.playback.send is not None
         if action == "refresh_spotify":
             return isinstance(self.playback, LivePlayback)
         return True
@@ -81,6 +89,12 @@ class NowPlaying(Screen[None]):
         if isinstance(self.playback, FakePlayback):
             self.playback.toggle()
             self.refresh_playback()
+        else:
+            self.action_send_playback(PlaybackCommand.TOGGLE)
+
+    def action_send_playback(self, command: str) -> None:
+        if isinstance(self.playback, LivePlayback):
+            self._fetch_playback(self.playback, command=PlaybackCommand(command))
 
     def action_refresh_spotify(self) -> None:
         self._request_refresh(interactive=True)
@@ -91,12 +105,20 @@ class NowPlaying(Screen[None]):
             self._fetch_playback(self.playback, interactive)
 
     @work
-    async def _fetch_playback(self, playback: LivePlayback, interactive: bool) -> None:
+    async def _fetch_playback(
+        self,
+        playback: LivePlayback,
+        interactive: bool = False,
+        command: PlaybackCommand | None = None,
+    ) -> None:
         try:
-            if interactive and playback.needs_sign_in:
-                playback.message = "Complete Spotify sign-in in your browser…"
-                self.refresh_playback()
-            await playback.refresh(interactive)
+            if command is None:
+                if interactive and playback.needs_sign_in:
+                    playback.message = "Complete Spotify sign-in in your browser…"
+                    self.refresh_playback()
+                await playback.refresh(interactive)
+            else:
+                await playback.command(command)
             track = playback.track
             self.query_one("#track-title", Static).update(track.title if track else "—")
             self.query_one("#track-artist", Static).update(
@@ -107,7 +129,8 @@ class NowPlaying(Screen[None]):
             self._shown_position = -1
             self.refresh_playback()
         finally:
-            self._refreshing = False
+            if command is None:
+                self._refreshing = False
 
     def refresh_playback(self) -> None:
         track = self.playback.track
