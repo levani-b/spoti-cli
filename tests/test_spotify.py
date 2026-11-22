@@ -55,7 +55,7 @@ async def test_pkce_sign_in_and_refresh(tmp_path, monkeypatch) -> None:
         assert authorization["state"] == [state]
         assert authorization["redirect_uri"] == [REDIRECT_URI]
         assert authorization["scope"] == [
-            "user-read-playback-state user-modify-playback-state playlist-read-private"
+            "user-read-playback-state user-modify-playback-state playlist-read-private user-library-read"
         ]
         return "code"
 

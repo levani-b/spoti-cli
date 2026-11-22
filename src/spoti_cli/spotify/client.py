@@ -15,6 +15,7 @@ from ..playback import (
 from .auth import SpotifyAuth
 from .errors import PlaybackUncertain, RateLimited, SignInRequired, SpotifyError
 from .search import (
+    LibraryPage,
     ReleaseGroup,
     ReleasePage,
     SearchCategory,
@@ -22,12 +23,17 @@ from .search import (
     TrackPage,
     parse_context_track,
     parse_result,
+    parse_saved_item,
 )
 
 PLAYER_URL = "https://api.spotify.com/v1/me/player"
 SEARCH_URL = "https://api.spotify.com/v1/search"
 ALBUMS_URL = "https://api.spotify.com/v1/albums/"
 ARTISTS_URL = "https://api.spotify.com/v1/artists/"
+SAVED_URLS = {
+    SearchCategory.TRACK: "https://api.spotify.com/v1/me/tracks",
+    SearchCategory.ALBUM: "https://api.spotify.com/v1/me/albums",
+}
 PLAYLISTS_URL = "https://api.spotify.com/v1/playlists/"
 ACTION_NAMES = {
     PlaybackCommand.PLAY: "resuming",
@@ -145,6 +151,22 @@ class SpotifyClient:
         ]
         return ReleasePage(releases, next_offset)
 
+    async def get_saved_items(
+        self, category: SearchCategory, offset: int
+    ) -> LibraryPage:
+        response = await self._api_request(
+            "GET", SAVED_URLS[category], {"limit": 20, "offset": offset}
+        )
+        entries, next_offset = self._read_page(response, offset, "saved library page")
+        return LibraryPage(
+            [
+                item
+                for entry in entries
+                if (item := parse_saved_item(category, entry)) is not None
+            ],
+            next_offset,
+        )
+
     async def get_context_tracks(self, uri: str, offset: int = 0) -> TrackPage:
         prefix, kind, identifier = (uri.split(":") + ["", ""])[:3]
         if (
@@ -229,11 +251,17 @@ class SpotifyClient:
             raise RateLimited(remaining, self._rate_limit_message)
         modify = method != "GET"
         read_playlist = method == "GET" and url.startswith(PLAYLISTS_URL)
-        token = await self.auth.access_token(modify=modify, read_playlist=read_playlist)
+        read_library = url in SAVED_URLS.values()
+        token = await self.auth.access_token(
+            modify=modify, read_playlist=read_playlist, read_library=read_library
+        )
         response = await self._request(method, url, token, params, body)
         if response.status_code == 401:
             token = await self.auth.access_token(
-                rejected=token, modify=modify, read_playlist=read_playlist
+                rejected=token,
+                modify=modify,
+                read_playlist=read_playlist,
+                read_library=read_library,
             )
             response = await self._request(method, url, token, params, body)
         if response.is_success:
@@ -298,6 +326,21 @@ class SpotifyClient:
             raise SpotifyError(
                 "Spotify only provides tracks for playlists you own or collaborate on."
             )
+        if read_library:
+            if response.status_code == 403:
+                if (
+                    "insufficient_scope"
+                    in response.headers.get("WWW-Authenticate", "").lower()
+                ):
+                    raise SignInRequired(
+                        "Spotify needs permission to read your saved library."
+                    )
+                raise SpotifyError(
+                    "Spotify denied library access. Check your app permissions."
+                )
+            raise SpotifyError(
+                f"Spotify could not load your saved library ({response.status_code})."
+            )
         if url.startswith(ARTISTS_URL):
             raise SpotifyError(
                 f"Spotify could not load artist releases ({response.status_code})."
@@ -340,6 +383,10 @@ class SpotifyClient:
             if method != "GET":
                 raise PlaybackUncertain(
                     "Could not confirm the Spotify command. Playback will refresh."
+                ) from None
+            if url in SAVED_URLS.values():
+                raise SpotifyError(
+                    "Cannot reach Spotify. Press m to retry loading your library."
                 ) from None
             if url.startswith(ARTISTS_URL):
                 raise SpotifyError(

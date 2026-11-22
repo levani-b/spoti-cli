@@ -7,6 +7,7 @@ from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
+from .library import Library, SavedItems
 from .search import ArtistReleases, CatalogSearch, ContextTracks, Search
 
 
@@ -29,6 +30,7 @@ class NowPlaying(Screen[None]):
         Binding("R", "send_playback('cycle_repeat')", "Repeat"),
         Binding("r", "refresh_spotify", "Connect/Retry"),
         Binding("slash", "open_search", "Search"),
+        Binding("L", "open_library", "Library"),
     ]
 
     def __init__(
@@ -37,12 +39,14 @@ class NowPlaying(Screen[None]):
         search_catalog: CatalogSearch | None = None,
         context_tracks: ContextTracks | None = None,
         artist_releases: ArtistReleases | None = None,
+        saved_items: SavedItems | None = None,
     ) -> None:
         super().__init__()
         self.playback = playback
         self.search_catalog = search_catalog
         self.context_tracks = context_tracks
         self.artist_releases = artist_releases
+        self.saved_items = saved_items
         self._shown_snapshot = None
         self._shown_position = -1
         self._shown_status = ""
@@ -87,11 +91,19 @@ class NowPlaying(Screen[None]):
             )
             if self.search_catalog is not None:
                 shortcuts += "\n[/] Search"
+            if self.saved_items is not None:
+                shortcuts += (
+                    "   [L] Library"
+                    if self.search_catalog is not None
+                    else "\n[L] Library"
+                )
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
         minimum_height = 20 if isinstance(self.playback, LivePlayback) else 17
-        minimum_height += self.search_catalog is not None
+        minimum_height += (
+            self.search_catalog is not None or self.saved_items is not None
+        )
         self.set_class(event.size.height < minimum_height, "compact")
 
     def on_mount(self) -> None:
@@ -111,6 +123,8 @@ class NowPlaying(Screen[None]):
             return isinstance(self.playback, LivePlayback)
         if action == "open_search":
             return self.search_catalog is not None
+        if action == "open_library":
+            return self.saved_items is not None
         return True
 
     def action_toggle_playback(self) -> None:
@@ -136,6 +150,12 @@ class NowPlaying(Screen[None]):
                     self.context_tracks,
                     self.artist_releases,
                 )
+            )
+
+    def action_open_library(self) -> None:
+        if isinstance(self.playback, LivePlayback) and self.saved_items is not None:
+            self.app.push_screen(
+                Library(self.playback, self.saved_items, self.context_tracks)
             )
 
     def _request_refresh(self, interactive: bool = False) -> None:

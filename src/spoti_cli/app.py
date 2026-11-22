@@ -6,6 +6,7 @@ from textual.app import App
 from textual.binding import Binding
 
 from .playback import FakePlayback, LivePlayback
+from .screens.library import SavedItems
 from .screens.now_playing import NowPlaying
 from .screens.search import ArtistReleases, CatalogSearch, ContextTracks
 from .spotify.auth import SpotifyAuth, TokenStore
@@ -24,12 +25,14 @@ class SpotiApp(App[None]):
         search_catalog: CatalogSearch | None = None,
         context_tracks: ContextTracks | None = None,
         artist_releases: ArtistReleases | None = None,
+        saved_items: SavedItems | None = None,
     ) -> None:
         super().__init__()
         self.playback = playback if playback is not None else FakePlayback()
         self.search_catalog = search_catalog
         self.context_tracks = context_tracks
         self.artist_releases = artist_releases
+        self.saved_items = saved_items
 
     def on_mount(self) -> None:
         self.push_screen(
@@ -38,6 +41,7 @@ class SpotiApp(App[None]):
                 self.search_catalog,
                 self.context_tracks,
                 self.artist_releases,
+                self.saved_items,
             )
         )
 
@@ -53,6 +57,7 @@ async def run_live() -> None:
         search_catalog = None
         context_tracks = None
         artist_releases = None
+        saved_items = None
         if client_id:
             auth = SpotifyAuth(http, client_id, TokenStore(client_id))
             client = SpotifyClient(http, auth)
@@ -62,6 +67,7 @@ async def run_live() -> None:
             search_catalog = client.search
             context_tracks = client.get_context_tracks
             artist_releases = client.get_artist_releases
+            saved_items = client.get_saved_items
         await SpotiApp(
-            playback, search_catalog, context_tracks, artist_releases
+            playback, search_catalog, context_tracks, artist_releases, saved_items
         ).run_async()

@@ -20,6 +20,7 @@ from ..spotify.search import (
     SearchResult,
     TrackPage,
 )
+from .mini_player import MiniPlayer
 
 CatalogSearch = Callable[[str, SearchCategory], Awaitable[list[SearchResult]]]
 ContextTracks = Callable[[str, int], Awaitable[TrackPage]]
@@ -44,21 +45,23 @@ class Search(Screen[None]):
     def __init__(
         self,
         playback: LivePlayback,
-        search_catalog: CatalogSearch,
+        search_catalog: CatalogSearch | None,
         context_tracks: ContextTracks | None = None,
         artist_releases: ArtistReleases | None = None,
+        *,
+        initial_album: SearchResult | None = None,
     ) -> None:
         super().__init__()
         self.playback = playback
         self.search_catalog = search_catalog
         self.context_tracks = context_tracks
         self.artist_releases = artist_releases
+        self.initial_album = initial_album
         self.category = SearchCategory.TRACK
         self._results: list[SearchResult] = []
         self._marked_results: dict[str | None, int] = {}
         self._search_id = 0
         self._playing = False
-        self._mini_player = ""
         self._detail_id = 0
         self._context_uri: str | None = None
         self._detail_tracks: list[ContextTrack] = []
@@ -73,7 +76,10 @@ class Search(Screen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="search-panel"):
-            yield Static("spoti-cli / Search", id="search-header")
+            yield Static(
+                "spoti-cli / Album" if self.initial_album else "spoti-cli / Search",
+                id="search-header",
+            )
             yield Tabs(
                 *(
                     Tab(f"{index} {category.label}", id=category.value)
@@ -102,9 +108,11 @@ class Search(Screen[None]):
                 yield Static(
                     "[Esc] Back to Search", id="detail-shortcuts", markup=False
                 )
-            yield Static(id="mini-player", markup=False)
+            yield MiniPlayer(self.playback)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "category" and self.initial_album is not None:
+            return False
         if action == "more_tracks":
             return self.has_class("browse-tracks") or self.has_class("browse-artist")
         if action == "release_group":
@@ -128,7 +136,9 @@ class Search(Screen[None]):
         self._submit(field.value)
 
     def action_back(self) -> None:
-        if self.has_class("browse-tracks") and self._artist is not None:
+        if self.initial_album is not None:
+            self.app.pop_screen()
+        elif self.has_class("browse-tracks") and self._artist is not None:
             self._detail_id += 1
             self._loading_tracks = False
             self.workers.cancel_group(self, "context-tracks")
@@ -150,7 +160,11 @@ class Search(Screen[None]):
         self.workers.cancel_group(self, "artist-releases")
 
     def on_mount(self) -> None:
-        self.query_one(Input).focus()
+        if self.initial_album is None:
+            self.query_one(Input).focus()
+        else:
+            self.add_class("album-only")
+            self._show_detail(self.initial_album, SearchCategory.ALBUM)
         self._show_playback()
         self.set_interval(0.25, self._show_playback)
         self.set_interval(5, self._poll_playback)
@@ -174,7 +188,7 @@ class Search(Screen[None]):
     async def _search(
         self, query: str, category: SearchCategory, search_id: int
     ) -> None:
-        if search_id != self._search_id:
+        if search_id != self._search_id or self.search_catalog is None:
             return
         status = self.query_one("#search-status", Static)
         if not query:
@@ -487,16 +501,10 @@ class Search(Screen[None]):
 
     @work
     async def _poll_playback(self) -> None:
+        if self.app.screen is not self:
+            return
         await self.playback.refresh()
         self._show_playback()
 
     def _show_playback(self) -> None:
-        track = self.playback.track
-        if track:
-            status = "▶ Playing" if self.playback.is_playing else "Ⅱ Paused"
-            label = f"{status} · {track.title} — {track.artist}"
-        else:
-            label = self.playback.message or "No active playback"
-        if label != self._mini_player:
-            self.query_one("#mini-player", Static).update(label)
-            self._mini_player = label
+        self.query_one(MiniPlayer).sync()

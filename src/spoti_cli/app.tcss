@@ -1,4 +1,4 @@
-NowPlaying, Search {
+NowPlaying, Search, Library {
     align: center top;
     overflow-y: auto;
     background: #17171e;
@@ -179,4 +179,31 @@ Search.show-detail #search-detail {
 Search.show-detail #search-query, Search.show-detail #search-status,
 Search.show-detail #search-results, Search.show-detail #search-shortcuts {
     display: none;
+}
+
+Search.album-only #search-tabs {
+    display: none;
+}
+
+Library .saved-page {
+    height: 1fr;
+}
+
+Library .saved-page Static {
+    height: auto;
+    min-height: 1;
+    padding: 0 1;
+    color: #b8cc91;
+}
+
+Library OptionList {
+    height: 1fr;
+    background: #17171e;
+    color: #e2d5ae;
+    border: none;
+}
+
+Library OptionList > .option-list--option-highlighted {
+    background: #3b4037;
+    color: #e2d5ae;
 }

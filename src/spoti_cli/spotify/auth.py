@@ -24,7 +24,8 @@ REDIRECT_URI = f"http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"
 READ_SCOPE = "user-read-playback-state"
 MODIFY_SCOPE = "user-modify-playback-state"
 PLAYLIST_SCOPE = "playlist-read-private"
-SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE} {PLAYLIST_SCOPE}"
+LIBRARY_SCOPE = "user-library-read"
+SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE} {PLAYLIST_SCOPE} {LIBRARY_SCOPE}"
 
 
 @dataclass(frozen=True)
@@ -220,6 +221,7 @@ class SpotifyAuth:
         *,
         modify: bool = False,
         read_playlist: bool = False,
+        read_library: bool = False,
     ) -> str:
         async with self._lock:
             tokens = self._tokens or self.store.load()
@@ -230,6 +232,10 @@ class SpotifyAuth:
             if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
                     "Spotify needs permission to read playlist tracks."
+                )
+            if read_library and LIBRARY_SCOPE not in tokens.scope.split():
+                raise SignInRequired(
+                    "Spotify needs permission to read your saved library."
                 )
             if tokens.expires_at > time() + 30 and tokens.access_token != rejected:
                 self._tokens = tokens
@@ -244,6 +250,10 @@ class SpotifyAuth:
             if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
                     "Spotify needs permission to read playlist tracks."
+                )
+            if read_library and LIBRARY_SCOPE not in tokens.scope.split():
+                raise SignInRequired(
+                    "Spotify needs permission to read your saved library."
                 )
             return tokens.access_token
 

@@ -48,6 +48,28 @@ class ReleasePage:
     next_offset: int | None
 
 
+@dataclass(frozen=True)
+class LibraryPage:
+    items: list[SearchResult]
+    next_offset: int | None
+
+
+def parse_saved_item(category: SearchCategory, entry: object) -> SearchResult | None:
+    if not isinstance(entry, dict) or not isinstance(item := entry.get(category), dict):
+        return None
+    if category is SearchCategory.ALBUM:
+        return parse_result(category, item)
+    name = _text(item.get("name"))
+    if not name:
+        return None
+    artists = _names(item.get("artists")) or "Unknown artist"
+    album = item.get("album")
+    title = _text(album.get("name")) if isinstance(album, dict) else ""
+    byline = f"{artists} · {title or 'Unknown album'}"
+    playable = parse_context_track(item, 0, False).result.uri
+    return SearchResult(name, byline, playable)
+
+
 def parse_result(category: SearchCategory, item: object) -> SearchResult | None:
     if not isinstance(item, dict) or not (name := _text(item.get("name"))):
         return None
