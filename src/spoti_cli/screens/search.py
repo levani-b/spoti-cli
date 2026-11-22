@@ -5,8 +5,6 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
-from textual.events import Key
-from textual.screen import Screen
 from textual.widgets import Input, OptionList, Static, Tab, Tabs
 from textual.widgets.option_list import Option
 
@@ -28,19 +26,12 @@ ArtistReleases = Callable[[str, ReleaseGroup, int], Awaitable[ReleasePage]]
 CATEGORIES = tuple(SearchCategory)
 
 
-class Search(Screen[None]):
+class Search(Vertical):
     BINDINGS = [
-        Binding("escape", "back", "Back"),
-        Binding("p", "play_playlist", "Play playlist"),
+        Binding("P", "play_playlist", "Play playlist"),
         Binding("m", "more_tracks", "Load more / retry"),
         Binding("a", "release_group('album')", "Albums"),
         Binding("s", "release_group('single')", "Singles"),
-        *(
-            Binding(
-                str(index), f"category('{category}')", category.label, priority=True
-            )
-            for index, category in enumerate(CATEGORIES, 1)
-        ),
     ]
 
     def __init__(
@@ -49,19 +40,18 @@ class Search(Screen[None]):
         search_catalog: CatalogSearch | None,
         context_tracks: ContextTracks | None = None,
         artist_releases: ArtistReleases | None = None,
-        *,
-        initial_detail: tuple[SearchCategory, SearchResult] | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(id="browser-search")
         self.playback = playback
         self.search_catalog = search_catalog
         self.context_tracks = context_tracks
         self.artist_releases = artist_releases
-        self.initial_detail = initial_detail
+        self.external_detail = False
         self.category = SearchCategory.TRACK
         self._results: list[SearchResult] = []
         self._marked_results: dict[str | None, int] = {}
         self._search_id = 0
+        self.last_query = ""
         self._playing = False
         self._detail_id = 0
         self._context_uri: str | None = None
@@ -77,12 +67,6 @@ class Search(Screen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="search-panel"):
-            yield Static(
-                f"spoti-cli / {self.initial_detail[0].title()}"
-                if self.initial_detail
-                else "spoti-cli / Search",
-                id="search-header",
-            )
             yield Tabs(
                 *(
                     Tab(f"{index} {category.label}", id=category.value)
@@ -90,7 +74,6 @@ class Search(Screen[None]):
                 ),
                 id="search-tabs",
             )
-            yield Input(placeholder="Track name", id="search-query")
             yield Static(
                 "Enter a track name to search.", id="search-status", markup=False
             )
@@ -111,21 +94,17 @@ class Search(Screen[None]):
                 yield Static(
                     "[Esc] Back to Search", id="detail-shortcuts", markup=False
                 )
-            yield MiniPlayer(self.playback)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         if action == "play_playlist":
             return self.has_class("browse-tracks") and bool(
                 self._context_uri and self._context_uri.startswith("spotify:playlist:")
             )
-        if action == "category" and self.initial_detail is not None:
-            return False
         if action == "more_tracks":
             return self.has_class("browse-tracks") or self.has_class("browse-artist")
         if action == "release_group":
             return self.has_class("browse-artist")
-        # Digits remain available for names such as 1979 while typing.
-        return action != "category" or not isinstance(self.focused, Input)
+        return True
 
     def action_category(self, category: str) -> None:
         self.query_one(Tabs).active = category
@@ -138,24 +117,23 @@ class Search(Screen[None]):
             return
         self.category = category
         self._close_detail()
-        field = self.query_one(Input)
+        field = self.screen.query_one("#search-query", Input)
         field.placeholder = f"{category.title()} name"
-        self._submit(field.value)
+        self.submit(field.value)
 
-    def action_back(self) -> None:
-        if self.initial_detail is not None:
-            self.app.pop_screen()
-        elif self.has_class("browse-tracks") and self._artist is not None:
+    def back(self) -> bool:
+        if self.has_class("browse-tracks") and self._artist is not None:
             self._detail_id += 1
             self._loading_tracks = False
             self.workers.cancel_group(self, "context-tracks")
             self.remove_class("browse-tracks")
             self._show_artist(self._artist)
-        elif self.has_class("show-detail"):
+        elif self.has_class("show-detail") and not self.external_detail:
             self._close_detail()
             self.query_one("#search-results", OptionList).focus()
         else:
-            self.app.pop_screen()
+            return False
+        return True
 
     def _close_detail(self) -> None:
         self.remove_class("show-detail", "browse-tracks", "browse-artist")
@@ -166,41 +144,44 @@ class Search(Screen[None]):
         self.workers.cancel_group(self, "context-tracks")
         self.workers.cancel_group(self, "artist-releases")
 
-    def on_mount(self) -> None:
-        if self.initial_detail is None:
-            self.query_one(Input).focus()
-        else:
-            self.add_class("detail-only")
-            category, result = self.initial_detail
-            self._show_detail(result, category)
-        self._show_playback()
-        self.set_interval(0.25, self._show_playback)
-        self.set_interval(5, self._poll_playback)
+    def open_detail(self, category: SearchCategory, result: SearchResult) -> None:
+        self.clear_detail()
+        self.external_detail = True
+        self.add_class("detail-only")
+        self._show_detail(result, category)
 
-    def on_key(self, event: Key) -> None:
-        if event.key == "down" and isinstance(self.focused, Input) and self._results:
-            self.query_one("#search-results", OptionList).focus()
-            event.stop()
+    def clear_detail(self) -> None:
+        self.external_detail = False
+        self.remove_class("detail-only")
+        self._close_detail()
 
-    def on_input_submitted(self, event: Input.Submitted) -> None:
-        self._submit(event.value)
+    def invalidate(self) -> None:
+        self._search_id += 1
+        self.workers.cancel_group(self, "search")
 
-    def _submit(self, query: str) -> None:
+    def submit(self, query: str, *, focus_results: bool = True) -> None:
+        self.clear_detail()
+        self.last_query = query.strip()
         self._search_id += 1
         self._results = []
         self._marked_results.pop("search-results", None)
         self.query_one("#search-results", OptionList).clear_options()
-        self._search(query.strip(), self.category, self._search_id)
+        self._search(self.last_query, self.category, self._search_id, focus_results)
 
     @work(exclusive=True, group="search")
     async def _search(
-        self, query: str, category: SearchCategory, search_id: int
+        self, query: str, category: SearchCategory, search_id: int, focus_results: bool
     ) -> None:
-        if search_id != self._search_id or self.search_catalog is None:
+        if search_id != self._search_id:
             return
         status = self.query_one("#search-status", Static)
         if not query:
             status.update(f"Enter a {category} name to search.")
+            return
+        if self.search_catalog is None:
+            status.update(
+                "Spotify search is unavailable. Check your Spotify configuration."
+            )
             return
         status.update("Searching Spotify…")
         try:
@@ -209,7 +190,8 @@ class Search(Screen[None]):
             if search_id == self._search_id:
                 message = str(error)
                 if isinstance(error, SignInRequired):
-                    message += " Press Esc, then r to sign in."
+                    self.playback.needs_sign_in = True
+                    message += " Press F2, then r to sign in."
                 status.update(message)
             return
         if search_id != self._search_id:
@@ -221,7 +203,7 @@ class Search(Screen[None]):
         if matches:
             status.update("")
             results.highlighted = 0
-            if self.query_one(Input).value.strip() == query:
+            if self.display and not self.has_class("show-detail") and focus_results:
                 results.focus()
         else:
             status.update(f"No {category.label.lower()} found.")
@@ -297,7 +279,7 @@ class Search(Screen[None]):
         self.query_one("#detail-tracks", OptionList).clear_options()
         shortcuts = "[↑/↓] Select  [Enter] Play  [m] More/Retry  [Esc] Back"
         if category is SearchCategory.PLAYLIST and result.uri:
-            shortcuts += "\n[p] Play playlist"
+            shortcuts += "\n[P] Play playlist"
         self.query_one("#detail-shortcuts", Static).update(shortcuts)
         if self.context_tracks is None or result.uri is None:
             self.query_one("#detail-status", Static).update("Track list unavailable.")
@@ -475,7 +457,7 @@ class Search(Screen[None]):
                     for index, track in enumerate(self._detail_tracks)
                     if track.result.uri
                 )
-            if offset == 0 or self.focused is not rows:
+            if self.display and (offset == 0 or self.screen.focused is not rows):
                 rows.focus()
 
     def action_play_playlist(self) -> None:
@@ -492,7 +474,7 @@ class Search(Screen[None]):
     async def _play_context(self, target: ContextPlayback, detail_id: int) -> None:
         try:
             accepted = await self.playback.play_track(target)
-            if self.app.screen is self:
+            if self.is_mounted and self.app.screen is self.screen:
                 self._show_playback()
                 if detail_id == self._detail_id:
                     self.query_one("#detail-status", Static).update(
@@ -505,7 +487,7 @@ class Search(Screen[None]):
     async def _play_track(self, uri: str, search_id: int) -> None:
         try:
             accepted = await self.playback.play_track(uri)
-            if self.app.screen is self:
+            if self.is_mounted and self.app.screen is self.screen:
                 self._show_playback()
                 if search_id == self._search_id:
                     self.query_one("#search-status", Static).update(
@@ -515,12 +497,5 @@ class Search(Screen[None]):
         finally:
             self._playing = False
 
-    @work
-    async def _poll_playback(self) -> None:
-        if self.app.screen is not self:
-            return
-        await self.playback.refresh()
-        self._show_playback()
-
     def _show_playback(self) -> None:
-        self.query_one(MiniPlayer).sync()
+        self.screen.query_one(MiniPlayer).sync()

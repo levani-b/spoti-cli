@@ -129,9 +129,9 @@ async def test_browse_page_and_play_exact_context_position(tmp_path, kind) -> No
                 screen.query_one("#mini-player", Static).render()
             )
             await pilot.press("escape")
-            assert not screen.has_class("show-detail")
+            assert not screen.search.has_class("show-detail")
             assert query.value == "original query"
-            assert screen.category is SearchCategory(kind)
+            assert screen.search.category is SearchCategory(kind)
     assert pages == [0, 3]
     assert commands == [{"context_uri": uri, "offset": {"position": 3}}] * 2
 

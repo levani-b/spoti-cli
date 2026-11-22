@@ -7,7 +7,7 @@ from textual.widgets import OptionList, Static
 
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback
-from spoti_cli.screens.library import Library
+from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.now_playing import NowPlaying
 from spoti_cli.spotify.auth import (
     COLLABORATIVE_SCOPE,
@@ -99,7 +99,7 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
             await pilot.press("L", "3")
             await app.workers.wait_for_complete()
             library = app.screen
-            assert isinstance(library, Library)
+            assert isinstance(library, Browser)
             rows = library.query_one("#list-playlist", OptionList)
             assert (
                 str(rows.get_option_at_index(0).prompt) == "> Owned Mix · Me · 1 track"
@@ -119,14 +119,14 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
             assert "own or collaborate" in str(
                 app.screen.query_one("#detail-status", Static).render()
             )
-            await pilot.press("p")
+            await pilot.press("P")
             await app.workers.wait_for_complete()
             assert "Playing · Track One" in str(
                 app.screen.query_one("#mini-player", Static).render()
             )
             await pilot.press("escape")
             assert app.screen is library
-            assert library.category is SearchCategory.PLAYLIST
+            assert library.library.category is SearchCategory.PLAYLIST
             assert rows.highlighted == 1
             await pilot.press("escape")
             assert isinstance(app.screen, NowPlaying)

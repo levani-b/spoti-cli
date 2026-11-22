@@ -1,4 +1,4 @@
-NowPlaying, Search, Library {
+NowPlaying, Browser {
     align: center top;
     overflow-y: auto;
     background: #17171e;
@@ -61,9 +61,7 @@ NowPlaying.compact #artwork-pixels {
 
 #search-panel {
     width: 100%;
-    max-width: 64;
     height: 100%;
-    border: double #b9aa7e;
 }
 
 #search-header, #mini-player {
@@ -206,4 +204,105 @@ Library OptionList {
 Library OptionList > .option-list--option-highlighted {
     background: #3b4037;
     color: #e2d5ae;
+}
+
+#browser-body {
+    height: 1fr;
+    width: 100%;
+}
+
+#browser-sidebar {
+    width: 27%;
+    min-width: 17;
+    max-width: 32;
+    height: 100%;
+    border: double #b9aa7e;
+    padding: 0 1;
+}
+
+#browser-content {
+    width: 1fr;
+    height: 100%;
+    border: double #b9aa7e;
+}
+
+#browser-content > Search, #browser-content > Library {
+    height: 100%;
+}
+
+.browser-heading {
+    color: #b8cc91;
+    text-style: bold;
+}
+
+#browser-sections, #list-playlist {
+    color: #e2d5ae;
+    background: #17171e;
+    border: none;
+    padding: 0;
+}
+
+#browser-sections {
+    height: 2;
+}
+
+#list-playlist {
+    height: 1fr;
+}
+
+#browser-sections > .option-list--option-highlighted,
+#list-playlist > .option-list--option-highlighted {
+    color: #e2d5ae;
+    background: #3b4037;
+}
+
+#status-playlist {
+    height: auto;
+    color: #b8cc91;
+    max-height: 3;
+}
+
+#browser-footer, #browser-keys {
+    height: auto;
+}
+
+#browser-time-row {
+    height: 1;
+    padding: 0 1;
+}
+
+#browser-progress, #browser-progress Bar {
+    width: 1fr;
+}
+
+#browser-progress Bar > .bar--bar {
+    color: #b8cc91;
+    background: #3b4037;
+}
+
+#browser-time {
+    width: auto;
+    margin-left: 1;
+}
+
+#browser-keys {
+    padding: 0 1;
+    color: #b9aa7e;
+}
+
+Browser.narrow #browser-body {
+    layout: vertical;
+}
+
+Browser.narrow #browser-sidebar {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 42%;
+    min-height: 7;
+}
+
+Browser.narrow #browser-content {
+    width: 100%;
+    height: 1fr;
 }

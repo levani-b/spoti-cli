@@ -3,41 +3,38 @@ from collections.abc import Awaitable, Callable
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.containers import Vertical
-from textual.screen import Screen
-from textual.widgets import OptionList, Static, Tab, Tabs
+from textual.message import Message
+from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ..playback import LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
 from ..spotify.search import LibraryPage, SearchCategory, SearchResult
 from .mini_player import MiniPlayer
-from .search import ContextTracks, Search
 
 SavedItems = Callable[[SearchCategory, int], Awaitable[LibraryPage]]
 CATEGORIES = (SearchCategory.TRACK, SearchCategory.ALBUM, SearchCategory.PLAYLIST)
 
 
-class Library(Screen[None]):
-    BINDINGS = [
-        Binding("1", "category('track')", "Saved Tracks"),
-        Binding("2", "category('album')", "Saved Albums"),
-        Binding("3", "category('playlist')", "My Playlists"),
-        Binding("m", "more", "More / Retry"),
-        Binding("escape", "app.pop_screen", "Back"),
-    ]
+class OpenLibraryDetail(Message):
+    def __init__(self, category: SearchCategory, result: SearchResult) -> None:
+        super().__init__()
+        self.category = category
+        self.result = result
 
+
+class Library(Vertical):
     def __init__(
         self,
         playback: LivePlayback,
-        saved_items: SavedItems,
-        context_tracks: ContextTracks | None,
+        saved_items: SavedItems | None,
     ) -> None:
-        super().__init__()
+        super().__init__(id="browser-library")
         self.playback = playback
         self.saved_items = saved_items
-        self.context_tracks = context_tracks
+        self.playlist_rows = OptionList(id="list-playlist")
+        self.playlist_status = Static(id="status-playlist", markup=False)
         self.category = SearchCategory.TRACK
         self._items: dict[SearchCategory, list[SearchResult]] = {
             category: [] for category in CATEGORIES
@@ -51,48 +48,35 @@ class Library(Screen[None]):
         self._playing = False
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="search-panel"):
-            yield Static("spoti-cli / Library", id="search-header")
-            yield Tabs(
-                Tab("1 Saved Tracks", id="track"),
-                Tab("2 Saved Albums", id="album"),
-                Tab("3 My Playlists", id="playlist"),
-                id="search-tabs",
-            )
-            for category in CATEGORIES:
-                with Vertical(id=f"saved-{category}", classes="saved-page"):
+        for category in CATEGORIES:
+            with Vertical(id=f"saved-{category}", classes="saved-page"):
+                title = (
+                    "My Playlists"
+                    if category is SearchCategory.PLAYLIST
+                    else f"Saved {category.label}"
+                )
+                yield Static(title, classes="browser-heading")
+                if category is SearchCategory.PLAYLIST:
+                    yield Static("Select a playlist from the sidebar.")
+                else:
                     yield Static(id=f"status-{category}", markup=False)
                     yield OptionList(id=f"list-{category}")
-            yield Static(
-                "[1–3] Category  [↑/↓] Select  [Enter] Open/Play  [m] More/Retry  [Esc] Back",
-                id="search-shortcuts",
-                markup=False,
-            )
-            yield MiniPlayer(self.playback)
 
-    def on_mount(self) -> None:
-        self._activate(SearchCategory.TRACK)
-        self.query_one(MiniPlayer).sync()
-        self.set_interval(0.25, self.query_one(MiniPlayer).sync)
-        self.set_interval(5, self._poll_playback)
+    def rows(self, category: SearchCategory) -> OptionList:
+        if category is SearchCategory.PLAYLIST:
+            return self.playlist_rows
+        return self.query_one(f"#list-{category}", OptionList)
 
-    def action_category(self, category: str) -> None:
-        self.query_one(Tabs).active = category
-
-    def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
-        if event.tab.id:
-            self._activate(SearchCategory(event.tab.id))
-
-    def _activate(self, category: SearchCategory) -> None:
+    def activate(self, category: SearchCategory) -> None:
         self.category = category
         for section in CATEGORIES:
             self.query_one(f"#saved-{section}").display = section is category
-        self.query_one(f"#list-{category}", OptionList).focus()
+        self.rows(category).focus()
         if category not in self._visited:
             self.action_more()
 
-    def action_more(self) -> None:
-        category = self.category
+    def action_more(self, category: SearchCategory | None = None) -> None:
+        category = category or self.category
         offset = self._offsets[category]
         if offset is None or category in self._loading:
             return
@@ -102,7 +86,11 @@ class Library(Screen[None]):
 
     @work
     async def _load_page(self, category: SearchCategory, offset: int) -> None:
-        status = self.query_one(f"#status-{category}", Static)
+        status = (
+            self.playlist_status
+            if category is SearchCategory.PLAYLIST
+            else self.query_one(f"#status-{category}", Static)
+        )
         label = (
             "playlists"
             if category is SearchCategory.PLAYLIST
@@ -110,12 +98,14 @@ class Library(Screen[None]):
         )
         status.update(f"Loading {label}…")
         try:
+            if self.saved_items is None:
+                raise SpotifyError("Spotify library access is unavailable.")
             page = await self.saved_items(category, offset)
         except SpotifyError as error:
             message = str(error)
             if isinstance(error, SignInRequired):
                 self.playback.needs_sign_in = True
-                message += " Press Esc, then r to authorize."
+                message += " Press F2, then r to authorize."
             status.update(message)
             return
         finally:
@@ -123,7 +113,7 @@ class Library(Screen[None]):
 
         self._offsets[category] = page.next_offset
         self._items[category].extend(page.items)
-        rows = self.query_one(f"#list-{category}", OptionList)
+        rows = self.rows(category)
         rows.add_options(self._option(item, category) for item in page.items)
         if not self._items[category]:
             status.update(f"No {label} on the loaded pages.")
@@ -165,7 +155,9 @@ class Library(Screen[None]):
     def on_option_list_option_highlighted(
         self, event: OptionList.OptionHighlighted
     ) -> None:
-        rows = event.option_list
+        self.mark(event.option_list)
+
+    def mark(self, rows: OptionList) -> None:
         highlighted = rows.highlighted
         previous = self._markers.get(rows.id)
         if highlighted is None or highlighted == previous:
@@ -178,20 +170,16 @@ class Library(Screen[None]):
         self._markers[rows.id] = highlighted
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
-        if event.option_list.id != f"list-{self.category}":
+        self.select(self.category, event.option_index)
+
+    def select(self, category: SearchCategory, index: int) -> None:
+        if index >= len(self._items[category]):
             return
-        result = self._items[self.category][event.option_index]
+        result = self._items[category][index]
         if not result.uri:
             return
-        if self.category is not SearchCategory.TRACK:
-            self.app.push_screen(
-                Search(
-                    self.playback,
-                    None,
-                    self.context_tracks,
-                    initial_detail=(self.category, result),
-                )
-            )
+        if category is not SearchCategory.TRACK:
+            self.post_message(OpenLibraryDetail(category, result))
         elif not self._playing:
             self._playing = True
             self.query_one("#status-track", Static).update("Starting playback…")
@@ -200,17 +188,11 @@ class Library(Screen[None]):
     async def _play_track(self, uri: str) -> None:
         try:
             accepted = await self.playback.play_track(uri)
-            if self.is_mounted and self.app.screen is self:
-                self.query_one(MiniPlayer).sync()
+            if self.is_mounted and self.app.screen is self.screen:
+                self.screen.query_one(MiniPlayer).sync()
                 self.query_one("#status-track", Static).update(
                     self.playback.message
                     or ("" if accepted else "Playback unavailable.")
                 )
         finally:
             self._playing = False
-
-    @work
-    async def _poll_playback(self) -> None:
-        if self.app.screen is self:
-            await self.playback.refresh()
-            self.query_one(MiniPlayer).sync()

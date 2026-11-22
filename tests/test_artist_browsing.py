@@ -134,7 +134,7 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             assert releases.option_count == 2
             assert "Genres: rock" in str(metadata.render())
             await pilot.press("escape")
-            assert screen.category is SearchCategory.ARTIST
+            assert screen.search.category is SearchCategory.ARTIST
             assert query.value == "artist"
             assert screen.query_one("#search-results", OptionList).highlighted == 1
 

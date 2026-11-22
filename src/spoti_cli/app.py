@@ -6,6 +6,7 @@ from textual.app import App
 from textual.binding import Binding
 
 from .playback import FakePlayback, LivePlayback
+from .screens.browser import Browser
 from .screens.library import SavedItems
 from .screens.now_playing import NowPlaying
 from .screens.search import ArtistReleases, CatalogSearch, ContextTracks
@@ -35,15 +36,29 @@ class SpotiApp(App[None]):
         self.saved_items = saved_items
 
     def on_mount(self) -> None:
+        if isinstance(self.playback, LivePlayback):
+            self.install_screen(
+                Browser(
+                    self.playback,
+                    self.search_catalog,
+                    self.context_tracks,
+                    self.artist_releases,
+                    self.saved_items,
+                ),
+                "browser",
+            )
         self.push_screen(
             NowPlaying(
                 self.playback,
                 self.search_catalog,
-                self.context_tracks,
-                self.artist_releases,
                 self.saved_items,
             )
         )
+
+    def open_browser(self, destination: str | None = None) -> None:
+        browser = self.get_screen("browser", Browser)
+        self.push_screen(browser)
+        browser.call_after_refresh(browser.open, destination)
 
 
 def main() -> None:

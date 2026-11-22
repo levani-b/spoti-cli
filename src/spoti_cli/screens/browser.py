@@ -1,0 +1,324 @@
+from textual import work
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.events import Key, Resize
+from textual.screen import Screen
+from textual.timer import Timer
+from textual.widgets import Input, OptionList, ProgressBar, Static
+from textual.widgets.option_list import Option
+
+from ..playback import LivePlayback, PlaybackCommand
+from ..spotify.search import SearchCategory
+from .library import Library, OpenLibraryDetail, SavedItems
+from .mini_player import MiniPlayer
+from .now_playing import PLAYBACK_BINDINGS, format_time
+from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
+
+
+class Browser(Screen[None]):
+    BINDINGS = [
+        *PLAYBACK_BINDINGS,
+        Binding("f2", "app.pop_screen", "Now Playing"),
+        Binding("escape", "back", "Back"),
+        Binding("f6", "focus_pane", "Switch pane"),
+        Binding("slash", "focus_search", "Search"),
+        Binding("L", "library", "Library"),
+        Binding("r", "connect", "Connect/Retry"),
+        Binding("m", "more", "More / Retry"),
+        *(
+            Binding(
+                str(index), f"category({index - 1})", f"Category {index}", priority=True
+            )
+            for index in range(1, 5)
+        ),
+    ]
+
+    def __init__(
+        self,
+        playback: LivePlayback,
+        search_catalog: CatalogSearch | None,
+        context_tracks: ContextTracks | None,
+        artist_releases: ArtistReleases | None,
+        saved_items: SavedItems | None,
+    ) -> None:
+        super().__init__()
+        self.playback = playback
+        self.search = Search(playback, search_catalog, context_tracks, artist_releases)
+        self.library = Library(playback, saved_items)
+        self._mode = "search"
+        self._detail_from: SearchCategory | None = None
+        self._return_to_search = False
+        self._sidebar_focus = "search-query"
+        self._query_timer: Timer | None = None
+        self._progress: tuple[int, int] | None = None
+
+    def compose(self) -> ComposeResult:
+        with Horizontal(id="browser-body"):
+            with Vertical(id="browser-sidebar"):
+                yield Input(placeholder="Search Spotify", id="search-query")
+                yield Static("Library", classes="browser-heading")
+                yield OptionList(
+                    Option("  Saved Tracks", id="track"),
+                    Option("  Saved Albums", id="album"),
+                    id="browser-sections",
+                )
+                yield Static("Playlists", classes="browser-heading")
+                yield self.library.playlist_status
+                yield self.library.playlist_rows
+            with Vertical(id="browser-content"):
+                yield self.search
+                yield self.library
+        with Vertical(id="browser-footer"):
+            yield MiniPlayer(self.playback)
+            with Horizontal(id="browser-time-row"):
+                yield ProgressBar(
+                    total=1,
+                    show_percentage=False,
+                    show_eta=False,
+                    id="browser-progress",
+                )
+                yield Static("— / —", id="browser-time")
+            yield Static(
+                "[F2] Now Playing  [F6] Pane  [Tab] Focus  [m] More  [Esc] Back",
+                id="browser-keys",
+                markup=False,
+            )
+
+    def on_mount(self) -> None:
+        self.library.display = False
+        self.query_one("#search-query", Input).focus()
+        self._sync_player()
+        self.set_interval(0.25, self._sync_player)
+        self.set_interval(5, self._poll_playback)
+        if self.library.saved_items is not None:
+            self.library.action_more(SearchCategory.PLAYLIST)
+
+    def on_resize(self, event: Resize) -> None:
+        self.set_class(event.size.width < 48, "narrow")
+
+    def open(self, destination: str | None) -> None:
+        if destination == "search":
+            self.action_focus_search()
+        elif destination == "library":
+            self.action_library()
+        self._sync_player()
+
+    def _cancel_query(self) -> bool:
+        if self._query_timer is None:
+            return False
+        self._query_timer.stop()
+        self._query_timer = None
+        return True
+
+    def _show_search(self) -> None:
+        self._mode = "search"
+        self.search.display = True
+        self.library.display = False
+
+    def _submit(self, value: str, *, focus_results: bool) -> None:
+        self._query_timer = None
+        self._detail_from = None
+        self._show_search()
+        self.search.submit(value, focus_results=focus_results)
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self._cancel_query()
+        self.search.invalidate()
+        self._query_timer = self.set_timer(
+            0.35, lambda: self._submit(event.value, focus_results=False)
+        )
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        pending = self._cancel_query()
+        rows = self.search.query_one("#search-results", OptionList)
+        if (
+            not pending
+            and self._mode == "search"
+            and self.search.last_query == event.value.strip()
+            and not self.search.has_class("show-detail")
+            and rows.option_count
+        ):
+            rows.focus()
+        else:
+            self._submit(event.value, focus_results=True)
+
+    def on_key(self, event: Key) -> None:
+        if event.key == "down" and isinstance(self.focused, Input):
+            rows = self.search.query_one("#search-results", OptionList)
+            if (
+                self._mode == "search"
+                and not self.search.has_class("show-detail")
+                and rows.option_count
+            ):
+                rows.focus()
+            else:
+                self.query_one("#browser-sections", OptionList).focus()
+            event.stop()
+
+    def on_option_list_option_highlighted(
+        self, event: OptionList.OptionHighlighted
+    ) -> None:
+        if event.option_list.id in ("browser-sections", "list-playlist"):
+            self.library.mark(event.option_list)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        if event.option_list.id == "browser-sections":
+            if event.option.id is not None:
+                self._show_library(SearchCategory(event.option.id))
+        elif event.option_list.id == "list-playlist":
+            self.library.select(SearchCategory.PLAYLIST, event.option_index)
+
+    def on_open_library_detail(self, event: OpenLibraryDetail) -> None:
+        self._cancel_query()
+        if self._mode != "detail":
+            self._return_to_search = self._mode == "search"
+        self._detail_from = event.category
+        self._mode = "detail"
+        self.library.display = False
+        self.search.display = True
+        self.search.open_detail(event.category, event.result)
+
+    def _show_library(self, category: SearchCategory) -> None:
+        self._cancel_query()
+        self.search.clear_detail()
+        self._detail_from = None
+        self._mode = "library"
+        self.search.display = False
+        self.library.display = True
+        self.library.activate(category)
+
+    def action_focus_search(self) -> None:
+        if self._mode != "search":
+            self.search.clear_detail()
+            self._detail_from = None
+            self._show_search()
+        self.query_one("#search-query", Input).focus()
+
+    def action_library(self) -> None:
+        self._show_library(self.library.category)
+
+    def action_category(self, index: int) -> None:
+        if self._mode == "search":
+            self._cancel_query()
+            self.search.action_category(CATEGORIES[index].value)
+        elif self._mode == "library" and index < 3:
+            self._show_library(
+                (SearchCategory.TRACK, SearchCategory.ALBUM, SearchCategory.PLAYLIST)[
+                    index
+                ]
+            )
+
+    def action_more(self) -> None:
+        if self.focused is self.library.playlist_rows:
+            self.library.action_more(SearchCategory.PLAYLIST)
+        elif self._mode == "library":
+            self.library.action_more()
+        elif self.search.has_class("show-detail"):
+            self.search.action_more_tracks()
+
+    def action_back(self) -> None:
+        if self._cancel_query():
+            self.search.invalidate()
+        if self.search.display and self.search.back():
+            return
+        if self._detail_from is not None:
+            if self._return_to_search:
+                self._detail_from = None
+                self.search.clear_detail()
+                self._show_search()
+                results = self.search.query_one("#search-results", OptionList)
+                if results.option_count:
+                    results.focus()
+                else:
+                    self.query_one("#search-query", Input).focus()
+            else:
+                self._show_library(self._detail_from)
+            return
+        self.app.pop_screen()
+
+    def action_focus_pane(self) -> None:
+        sidebar = self.query_one("#browser-sidebar", Vertical)
+        if self.focused in sidebar.walk_children():
+            self._sidebar_focus = self.focused.id or "search-query"
+            if (
+                self._mode == "library"
+                and self.library.category is not SearchCategory.PLAYLIST
+            ):
+                self.library.rows(self.library.category).focus()
+                return
+            for identifier in (
+                "artist-releases",
+                "detail-tracks",
+                "detail-info",
+                "search-results",
+            ):
+                widget = self.search.query_one(f"#{identifier}")
+                if (
+                    self.search.display
+                    and widget.visible
+                    and widget.region.height
+                    and widget.can_focus
+                ):
+                    widget.focus()
+                    return
+            self.query_one("#browser-content", Vertical).focus()
+        else:
+            sidebar.query_one(f"#{self._sidebar_focus}").focus()
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "connect":
+            return not isinstance(self.focused, Input)
+        if action == "category":
+            return not isinstance(self.focused, Input)
+        if action in ("toggle_playback", "send_playback"):
+            if isinstance(self.focused, Input):
+                return False
+            if (
+                parameters == ("seek",)
+                and self.search.display
+                and self.search.has_class("browse-artist")
+            ):
+                return False
+            return self.playback.send is not None
+        return True
+
+    def action_toggle_playback(self) -> None:
+        self.action_send_playback(PlaybackCommand.TOGGLE)
+
+    def action_send_playback(self, command: str) -> None:
+        self._run_command(PlaybackCommand(command))
+
+    @work
+    async def _run_command(self, command: PlaybackCommand) -> None:
+        accepted = await self.playback.command(command)
+        if not accepted and self.playback.message and self.app.screen is self:
+            self.notify(self.playback.message, severity="warning")
+        self._sync_player()
+
+    @work
+    async def action_connect(self) -> None:
+        await self.playback.refresh(interactive=True)
+        self._sync_player()
+
+    @work
+    async def _poll_playback(self) -> None:
+        if self.app.screen is self:
+            await self.playback.refresh()
+            self._sync_player()
+
+    def _sync_player(self) -> None:
+        self.query_one(MiniPlayer).sync()
+        position = int(self.playback.position)
+        track = self.playback.track
+        duration = int(track.duration) if track else 0
+        if (position, duration) != self._progress:
+            self._progress = (position, duration)
+            self.query_one("#browser-progress", ProgressBar).update(
+                total=max(1, duration), progress=position
+            )
+            self.query_one("#browser-time", Static).update(
+                f"{format_time(position)} / {format_time(duration)}"
+                if track
+                else "— / —"
+            )

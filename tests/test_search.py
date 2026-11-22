@@ -7,8 +7,8 @@ from textual.widgets import Input, OptionList, Static, Tabs
 
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback
+from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.now_playing import NowPlaying
-from spoti_cli.screens.search import Search
 from spoti_cli.spotify.auth import SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import SpotifyClient
 from spoti_cli.spotify.errors import SpotifyError
@@ -64,14 +64,14 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
         async with app.run_test(size=(54, 16)) as pilot:
             await app.workers.wait_for_complete()
             await pilot.press("/")
-            assert isinstance(app.screen, Search)
+            assert isinstance(app.screen, Browser)
             mini = app.screen.query_one("#mini-player", Static)
             assert "Playing · Current track" in str(mini.render())
             query = app.screen.query_one(Input)
             query.value = "night relay"
             await pilot.press("enter")
             await app.workers.wait_for_complete()
-            results = app.screen.query_one(OptionList)
+            results = app.screen.query_one("#search-results", OptionList)
             assert results.option_count == 10
             assert (
                 str(results.get_option_at_index(0).prompt)
@@ -129,7 +129,7 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
     async with app.run_test() as pilot:
         await pilot.press("/")
         query = app.screen.query_one(Input)
-        results = app.screen.query_one(OptionList)
+        results = app.screen.query_one("#search-results", OptionList)
         status = app.screen.query_one("#search-status", Static)
         query.value = "old"
         await pilot.press("enter")
@@ -193,7 +193,7 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
             screen = app.screen
             tabs = screen.query_one(Tabs)
             query = screen.query_one(Input)
-            results = screen.query_one(OptionList)
+            results = screen.query_one("#search-results", OptionList)
             detail = screen.query_one("#detail-metadata", Static)
             mini = screen.query_one("#mini-player", Static)
             assert tabs.active == "track"
@@ -215,12 +215,12 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
                 assert query.value == "relay"
                 assert str(results.get_option_at_index(0).prompt) == row
                 await pilot.press("enter")
-                assert screen.has_class("show-detail")
+                assert screen.search.has_class("show-detail")
                 assert metadata in str(detail.render())
                 assert mini.region.height > 0
                 assert mini.region.bottom <= screen.size.height
                 await pilot.press("escape")
-                assert not screen.has_class("show-detail")
+                assert not screen.search.has_class("show-detail")
                 assert screen.focused is results
                 assert query.value == "relay"
 
@@ -276,9 +276,9 @@ async def test_tab_change_ignores_old_category_results() -> None:
         app.screen.query_one(Input).value = "relay"
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=1)
-        app.screen.query_one(OptionList).focus()
+        app.screen.query_one("#search-results", OptionList).focus()
         await pilot.press("2")
         await app.workers.wait_for_complete()
-        results = app.screen.query_one(OptionList)
+        results = app.screen.query_one("#search-results", OptionList)
         assert results.option_count == 1
         assert str(results.get_option_at_index(0).prompt) == "> Current artist"

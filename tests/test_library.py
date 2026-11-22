@@ -1,13 +1,15 @@
 import json
 from time import time
+from urllib.parse import parse_qs
 
 import httpx
 from textual.widgets import OptionList, Static
 
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback
-from spoti_cli.screens.library import Library
+from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.now_playing import NowPlaying
+from spoti_cli.spotify import auth as auth_module
 from spoti_cli.spotify.auth import LIBRARY_SCOPE, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import SpotifyClient
 
@@ -35,6 +37,8 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
     def respond(request: httpx.Request) -> httpx.Response:
         nonlocal current
         path = request.url.path
+        if path == "/v1/me/playlists":
+            return httpx.Response(200, json={"items": [], "next": None})
         if path == "/v1/me/tracks":
             offset = request.url.params["offset"]
             assert request.url.params["limit"] == "20"
@@ -96,7 +100,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             await pilot.press("L")
             await app.workers.wait_for_complete()
             library = app.screen
-            assert isinstance(library, Library)
+            assert isinstance(library, Browser)
             rows = library.query_one("#list-track", OptionList)
             assert (
                 str(rows.get_option_at_index(0).prompt)
@@ -120,7 +124,8 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             )
             await pilot.press("1", "2", "enter")
             await app.workers.wait_for_complete()
-            assert app.screen is not library
+            assert app.screen is library
+            assert library.search.has_class("show-detail")
             assert app.screen.query_one("#detail-tracks", OptionList).option_count == 1
             await pilot.press("enter")
             await app.workers.wait_for_complete()
@@ -139,7 +144,9 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
     ]
 
 
-async def test_library_permission_error_refresh_and_empty_states(tmp_path) -> None:
+async def test_library_permission_error_refresh_and_empty_states(
+    tmp_path, monkeypatch
+) -> None:
     store = TokenStore("client-id", tmp_path)
     store.save(
         Tokens(
@@ -152,8 +159,21 @@ async def test_library_permission_error_refresh_and_empty_states(tmp_path) -> No
     requests = []
 
     def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/me/playlists":
+            return httpx.Response(200, json={"items": [], "next": None})
         requests.append(request.url.path)
         if request.url.path == "/api/token":
+            if parse_qs(request.content.decode())["grant_type"] == [
+                "authorization_code"
+            ]:
+                return httpx.Response(
+                    200,
+                    json={
+                        "access_token": "permitted",
+                        "refresh_token": "refresh",
+                        "expires_in": 3600,
+                    },
+                )
             return httpx.Response(200, json={"access_token": "new", "expires_in": 3600})
         if request.headers["Authorization"] == "Bearer permitted":
             return httpx.Response(401)
@@ -161,9 +181,19 @@ async def test_library_permission_error_refresh_and_empty_states(tmp_path) -> No
             return httpx.Response(403)
         return httpx.Response(200, json={"items": [], "next": None})
 
+    async def receive_code(url, state):
+        return "code"
+
+    async def fetch():
+        return None
+
+    monkeypatch.setattr(auth_module, "receive_code", receive_code)
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
-        app = SpotiApp(LivePlayback(), saved_items=client.get_saved_items)
+        auth = SpotifyAuth(http, "client-id", store)
+        client = SpotifyClient(http, auth)
+        app = SpotiApp(
+            LivePlayback(fetch, auth.sign_in), saved_items=client.get_saved_items
+        )
         async with app.run_test() as pilot:
             await pilot.press("L")
             await app.workers.wait_for_complete()
@@ -171,7 +201,9 @@ async def test_library_permission_error_refresh_and_empty_states(tmp_path) -> No
             assert "then r to authorize" in str(status.render())
             assert app.playback.needs_sign_in
             assert not requests
-            store.save(Tokens("permitted", "refresh", time() + 3600, SCOPE))
+            await pilot.press("f2", "r")
+            await app.workers.wait_for_complete()
+            await pilot.press("f2")
             await pilot.press("m")
             await app.workers.wait_for_complete()
             assert "denied library access" in str(status.render())
@@ -180,4 +212,10 @@ async def test_library_permission_error_refresh_and_empty_states(tmp_path) -> No
             assert "No saved albums" in str(
                 app.screen.query_one("#status-album", Static).render()
             )
-    assert requests == ["/v1/me/tracks", "/api/token", "/v1/me/tracks", "/v1/me/albums"]
+    assert requests == [
+        "/api/token",
+        "/v1/me/tracks",
+        "/api/token",
+        "/v1/me/tracks",
+        "/v1/me/albums",
+    ]

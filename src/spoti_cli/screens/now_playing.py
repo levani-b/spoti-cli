@@ -7,8 +7,8 @@ from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
-from .library import Library, SavedItems
-from .search import ArtistReleases, CatalogSearch, ContextTracks, Search
+from .library import SavedItems
+from .search import CatalogSearch
 
 
 def format_time(seconds: int) -> str:
@@ -16,19 +16,25 @@ def format_time(seconds: int) -> str:
     return f"{minutes}:{seconds:02}"
 
 
+PLAYBACK_BINDINGS = [
+    Binding("p", "toggle_playback", "Play/Pause"),
+    Binding("n", "send_playback('next')", "Next"),
+    Binding("b", "send_playback('previous')", "Previous"),
+    Binding("s", "send_playback('seek')", "Restart"),
+    Binding("plus", "send_playback('volume_up')", "Volume Up"),
+    Binding("minus", "send_playback('volume_down')", "Volume Down"),
+    Binding("h", "send_playback('seek_back')", "Seek Back"),
+    Binding("l", "send_playback('seek_forward')", "Seek Forward"),
+    Binding("S", "send_playback('toggle_shuffle')", "Shuffle"),
+    Binding("R", "send_playback('cycle_repeat')", "Repeat"),
+]
+
+
 class NowPlaying(Screen[None]):
     BINDINGS = [
-        Binding("p", "toggle_playback", "Play/Pause"),
-        Binding("n", "send_playback('next')", "Next"),
-        Binding("b", "send_playback('previous')", "Previous"),
-        Binding("s", "send_playback('seek')", "Restart"),
-        Binding("plus", "send_playback('volume_up')", "Volume Up"),
-        Binding("minus", "send_playback('volume_down')", "Volume Down"),
-        Binding("h", "send_playback('seek_back')", "Seek Back"),
-        Binding("l", "send_playback('seek_forward')", "Seek Forward"),
-        Binding("S", "send_playback('toggle_shuffle')", "Shuffle"),
-        Binding("R", "send_playback('cycle_repeat')", "Repeat"),
+        *PLAYBACK_BINDINGS,
         Binding("r", "refresh_spotify", "Connect/Retry"),
+        Binding("f2", "open_browser", "Browser"),
         Binding("slash", "open_search", "Search"),
         Binding("L", "open_library", "Library"),
     ]
@@ -37,15 +43,11 @@ class NowPlaying(Screen[None]):
         self,
         playback: FakePlayback | LivePlayback,
         search_catalog: CatalogSearch | None = None,
-        context_tracks: ContextTracks | None = None,
-        artist_releases: ArtistReleases | None = None,
         saved_items: SavedItems | None = None,
     ) -> None:
         super().__init__()
         self.playback = playback
         self.search_catalog = search_catalog
-        self.context_tracks = context_tracks
-        self.artist_releases = artist_releases
         self.saved_items = saved_items
         self._shown_snapshot = None
         self._shown_position = -1
@@ -90,20 +92,22 @@ class NowPlaying(Screen[None]):
                 )
             )
             if self.search_catalog is not None:
-                shortcuts += "\n[/] Search"
+                shortcuts += "\n[F2] Browser   [/] Search"
             if self.saved_items is not None:
                 shortcuts += (
                     "   [L] Library"
                     if self.search_catalog is not None
-                    else "\n[L] Library"
+                    else "\n[F2] Browser   [L] Library"
                 )
+            elif (
+                isinstance(self.playback, LivePlayback) and self.search_catalog is None
+            ):
+                shortcuts += "\n[F2] Browser"
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
         minimum_height = 20 if isinstance(self.playback, LivePlayback) else 17
-        minimum_height += (
-            self.search_catalog is not None or self.saved_items is not None
-        )
+        minimum_height += isinstance(self.playback, LivePlayback)
         self.set_class(event.size.height < minimum_height, "compact")
 
     def on_mount(self) -> None:
@@ -125,6 +129,8 @@ class NowPlaying(Screen[None]):
             return self.search_catalog is not None
         if action == "open_library":
             return self.saved_items is not None
+        if action == "open_browser":
+            return isinstance(self.playback, LivePlayback)
         return True
 
     def action_toggle_playback(self) -> None:
@@ -142,21 +148,13 @@ class NowPlaying(Screen[None]):
         self._request_refresh(interactive=True)
 
     def action_open_search(self) -> None:
-        if isinstance(self.playback, LivePlayback) and self.search_catalog is not None:
-            self.app.push_screen(
-                Search(
-                    self.playback,
-                    self.search_catalog,
-                    self.context_tracks,
-                    self.artist_releases,
-                )
-            )
+        self.app.open_browser("search")
 
     def action_open_library(self) -> None:
-        if isinstance(self.playback, LivePlayback) and self.saved_items is not None:
-            self.app.push_screen(
-                Library(self.playback, self.saved_items, self.context_tracks)
-            )
+        self.app.open_browser("library")
+
+    def action_open_browser(self) -> None:
+        self.app.open_browser()
 
     def _request_refresh(self, interactive: bool = False) -> None:
         if (
