@@ -101,7 +101,9 @@ class Search(Vertical):
                     yield Static(id="detail-metadata", markup=False)
                 yield Static(id="detail-status", markup=False)
                 yield Static(
-                    TrackColumns("Song", "Artist", "Length"), id="track-columns"
+                    TrackColumns("Song", "Artist", "Length"),
+                    id="track-columns",
+                    classes="track-columns",
                 )
                 yield TrackList()
                 yield Static(id="release-groups")
@@ -207,7 +209,7 @@ class Search(Vertical):
                 message = str(error)
                 if isinstance(error, SignInRequired):
                     self.playback.needs_sign_in = True
-                    message += " Press F2, then r to sign in."
+                    message += " Press Ctrl+G, then r to sign in."
                 status.update(message)
             return
         if search_id != self._search_id:

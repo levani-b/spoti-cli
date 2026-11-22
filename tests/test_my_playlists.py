@@ -107,6 +107,12 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert app.screen.query_one("#detail-tracks", OptionList).option_count == 1
+            assert rows.active_index == 0
+            rows.focus()
+            await pilot.press("down")
+            assert rows.highlighted == 1 and rows.active_index == 0
+            rows.highlighted = 0
+            app.screen.query_one("#detail-tracks", OptionList).focus()
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             await pilot.press("escape", "down")

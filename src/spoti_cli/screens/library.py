@@ -1,18 +1,28 @@
 from collections.abc import Awaitable, Callable
 
+from rich.segment import Segment
+from rich.style import Style
 from rich.text import Text
 from textual import work
 from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.message import Message
+from textual.strip import Strip
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ..playback import LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
-from ..spotify.search import LibraryPage, SearchCategory, SearchResult
+from ..spotify.search import ContextTrack, LibraryPage, SearchCategory, SearchResult
 from .mini_player import MiniPlayer
-from .track_list import PagedOptionList, PlayingRows, TrackOption
+from .track_list import (
+    PagedOptionList,
+    PlayingRows,
+    TrackColumns,
+    TrackList,
+    TrackOption,
+    option_index,
+)
 
 SavedItems = Callable[[SearchCategory, int], Awaitable[LibraryPage]]
 CATEGORIES = (
@@ -29,16 +39,37 @@ LABELS = {
 }
 
 
-class PlaylistRows(OptionList):
+ACTIVE_STYLE = Style(color="#edbc75", bold=True)
+
+
+class SidebarRows(OptionList):
+    active_index: int | None = None
+
     def on_focus(self) -> None:
         self.scroll_to_highlight()
 
+    def set_active(self, index: int | None) -> None:
+        if index != self.active_index:
+            self.active_index = index
+            self.refresh()
+
+    def render_line(self, y: int) -> Strip:
+        strip = super().render_line(y)
+        if self.active_index is not None and option_index(strip) == self.active_index:
+            return Strip(
+                Segment.apply_style(strip, post_style=ACTIVE_STYLE), strip.cell_length
+            )
+        return strip
+
 
 class OpenLibraryDetail(Message):
-    def __init__(self, category: SearchCategory, result: SearchResult) -> None:
+    def __init__(
+        self, category: SearchCategory, result: SearchResult, index: int
+    ) -> None:
         super().__init__()
         self.category = category
         self.result = result
+        self.index = index
 
 
 class Library(Vertical):
@@ -50,7 +81,7 @@ class Library(Vertical):
         super().__init__(id="browser-library")
         self.playback = playback
         self.saved_items = saved_items
-        self.playlist_rows = PlaylistRows(id="list-playlist", compact=True)
+        self.playlist_rows = SidebarRows(id="list-playlist", compact=True)
         self.playlist_status = Static(id="status-playlist", markup=False)
         self.category = SearchCategory.TRACK
         self._items: dict[SearchCategory, list[SearchResult]] = {
@@ -74,7 +105,12 @@ class Library(Vertical):
                 else:
                     yield Static(id=f"status-{category}", markup=False)
                     if category is SearchCategory.TRACK:
-                        yield PagedOptionList(id=f"list-{category}")
+                        yield Static(
+                            TrackColumns("Song", "Artist", "Length"),
+                            id="liked-columns",
+                            classes="track-columns",
+                        )
+                        yield TrackList(id=f"list-{category}")
                     elif category is SearchCategory.RECENT:
                         yield PlayingRows(id=f"list-{category}")
                     else:
@@ -138,16 +174,25 @@ class Library(Vertical):
             message = str(error)
             if isinstance(error, SignInRequired):
                 self.playback.needs_sign_in = True
-                message += " Press F2, then r to authorize."
+                message += " Press Ctrl+G, then r to authorize."
             status.update(f"{message} [m] Retry")
             return
         finally:
             self._loading.discard(category)
 
         self._offsets[category] = page.next_offset
+        start = len(self._items[category])
         self._items[category].extend(page.items)
         rows = self.rows(category)
-        rows.add_options(self._option(item, category) for item in page.items)
+        if isinstance(rows, TrackList):
+            rows.append_tracks(
+                [
+                    ContextTrack(index, item, item.duration_ms)
+                    for index, item in enumerate(page.items, start)
+                ]
+            )
+        else:
+            rows.add_options(self._option(item, category) for item in page.items)
         if not self._items[category]:
             status.update(f"No {label} on the loaded pages.")
         elif page.next_offset is not None and category is not SearchCategory.TRACK:
@@ -176,6 +221,10 @@ class Library(Vertical):
         parts = [item.name]
         if item.byline:
             parts.append(item.byline)
+        if category is SearchCategory.RECENT and (
+            album := dict(item.metadata).get("Album")
+        ):
+            parts.append(album)
         if category is SearchCategory.ALBUM:
             year = dict(item.metadata).get("Released", "")[:4]
             if len(year) == 4 and year.isdigit():
@@ -183,7 +232,7 @@ class Library(Vertical):
         label = " · ".join(parts)
         if not item.uri:
             label += " [unavailable]"
-        if category in (SearchCategory.TRACK, SearchCategory.RECENT):
+        if category is SearchCategory.RECENT:
             return TrackOption(Text(f"  {label}"), item.uri, disabled=not item.uri)
         return Option(Text(f"  {label}"), disabled=not item.uri)
 
@@ -193,6 +242,8 @@ class Library(Vertical):
         self.mark(event.option_list)
 
     def mark(self, rows: OptionList) -> None:
+        if isinstance(rows, TrackList):
+            return
         highlighted = rows.highlighted
         previous = self._markers.get(rows.id)
         if highlighted is None or highlighted == previous:
@@ -214,7 +265,7 @@ class Library(Vertical):
         if not result.uri:
             return
         if category in (SearchCategory.ALBUM, SearchCategory.PLAYLIST):
-            self.post_message(OpenLibraryDetail(category, result))
+            self.post_message(OpenLibraryDetail(category, result, index))
         elif not self._playing:
             self._playing = True
             self.query_one(f"#status-{category}", Static).update("Starting playback…")

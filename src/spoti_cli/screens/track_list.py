@@ -12,7 +12,12 @@ from textual.widgets.option_list import Option
 from ..spotify.search import ContextTrack
 from .mini_player import format_time
 
-PLAYING_STYLE = Style(color="#82baff")
+PLAYING_STYLE = Style(color="#39ff14")
+
+
+def option_index(strip: Strip) -> int | None:
+    first = next(iter(strip), None)
+    return first.style.meta.get("option") if first and first.style else None
 
 
 @dataclass(frozen=True)
@@ -59,8 +64,7 @@ class PlayingRows(OptionList):
 
     def render_line(self, y: int) -> Strip:
         strip = super().render_line(y)
-        first = next(iter(strip), None)
-        index = first.style.meta.get("option") if first and first.style else None
+        index = option_index(strip)
         if index is None:
             return strip
         option = self.get_option_at_index(index)
@@ -69,7 +73,9 @@ class PlayingRows(OptionList):
             and index == self.highlighted
             and not option.disabled
         ):
-            strip = Strip.join((Strip([Segment(">", first.style)], 1), strip.crop(1)))
+            strip = Strip.join(
+                (Strip([Segment(">", next(iter(strip)).style)], 1), strip.crop(1))
+            )
         if (
             self._playing_uri
             and isinstance(option, TrackOption)
@@ -120,8 +126,8 @@ class PagedOptionList(PlayingRows):
 class TrackList(PagedOptionList):
     render_cursor_marker = True
 
-    def __init__(self) -> None:
-        super().__init__(id="detail-tracks", compact=True)
+    def __init__(self, *, id: str = "detail-tracks") -> None:
+        super().__init__(id=id, compact=True)
         self.tracks: list[ContextTrack] = []
 
     def reset(self) -> None:

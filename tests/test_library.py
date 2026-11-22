@@ -102,16 +102,20 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             library = app.screen
             assert isinstance(library, Browser)
             rows = library.query_one("#list-track", OptionList)
-            assert (
-                str(rows.get_option_at_index(0).prompt)
-                == "> First · Artist · Example Album"
-            )
+            labels = library.query_one("#liked-columns", Static).render_line(0).text
+            song = rows.render_line(0).text
+            assert song.startswith("> First")
+            assert labels.index("Artist") == song.index("Artist")
+            assert labels.rstrip().endswith("Length")
+            assert song.rstrip().endswith("2:00")
             assert rows.get_option_at_index(1).disabled
             await pilot.press("down")
             await app.workers.wait_for_complete()
             await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
-            assert str(rows.get_option_at_index(2).prompt).startswith("> Picked")
+            assert rows.render_line(2 - rows.scroll_offset.y).text.startswith(
+                "> Picked"
+            )
             assert "Playing · Picked" in str(
                 library.query_one("#mini-player", Static).render()
             )
@@ -201,9 +205,9 @@ async def test_library_permission_error_refresh_and_empty_states(
             assert "then r to authorize" in str(status.render())
             assert app.playback.needs_sign_in
             assert not requests
-            await pilot.press("f2", "r")
+            await pilot.press("ctrl+g", "r")
             await app.workers.wait_for_complete()
-            await pilot.press("f2")
+            await pilot.press("ctrl+g")
             await pilot.press("m")
             await app.workers.wait_for_complete()
             assert "denied library access" in str(status.render())

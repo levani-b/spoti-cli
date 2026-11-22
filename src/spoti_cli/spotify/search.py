@@ -20,6 +20,7 @@ class SearchResult:
     byline: str = ""
     uri: str | None = None
     metadata: tuple[tuple[str, str], ...] = ()
+    duration_ms: int | None = None
 
 
 @dataclass(frozen=True)
@@ -70,9 +71,14 @@ def parse_saved_item(category: SearchCategory, entry: object) -> SearchResult | 
     artists = _names(item.get("artists")) or "Unknown artist"
     album = item.get("album")
     title = _text(album.get("name")) if isinstance(album, dict) else ""
-    byline = f"{artists} · {title or 'Unknown album'}"
-    playable = parse_context_track(item, 0, False).result.uri
-    return SearchResult(name, byline, playable)
+    track = parse_context_track(item, 0, False)
+    return SearchResult(
+        name,
+        artists,
+        track.result.uri,
+        (("Album", title or "Unknown album"),),
+        track.duration_ms,
+    )
 
 
 def parse_result(category: SearchCategory, item: object) -> SearchResult | None:

@@ -29,7 +29,7 @@ class NowPlaying(Screen[None]):
     BINDINGS = [
         *PLAYBACK_BINDINGS,
         Binding("r", "refresh_spotify", "Connect/Retry"),
-        Binding("f2", "open_browser", "Browser"),
+        Binding("ctrl+g", "open_browser", "Browser"),
         Binding("slash", "open_search", "Search"),
         Binding("L", "open_library", "Library"),
     ]
@@ -87,17 +87,17 @@ class NowPlaying(Screen[None]):
                 )
             )
             if self.search_catalog is not None:
-                shortcuts += "\n[F2] Browser   [/] Search"
+                shortcuts += "\n[Ctrl+G] Browser   [/] Search"
             if self.saved_items is not None:
                 shortcuts += (
                     "   [L] Library"
                     if self.search_catalog is not None
-                    else "\n[F2] Browser   [L] Library"
+                    else "\n[Ctrl+G] Browser   [L] Library"
                 )
             elif (
                 isinstance(self.playback, LivePlayback) and self.search_catalog is None
             ):
-                shortcuts += "\n[F2] Browser"
+                shortcuts += "\n[Ctrl+G] Browser"
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:

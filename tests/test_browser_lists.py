@@ -37,7 +37,7 @@ async def test_sidebar_truncation_and_scroll_persist_when_changing_focus() -> No
 
     app = SpotiApp(LivePlayback(), saved_items=saved)
     async with app.run_test(size=(80, 23)) as pilot:
-        await pilot.press("f2")
+        await pilot.press("ctrl+g")
         await app.workers.wait_for_complete()
         rows = app.screen.query_one("#list-playlist", OptionList)
         rows.focus()
@@ -45,6 +45,7 @@ async def test_sidebar_truncation_and_scroll_persist_when_changing_focus() -> No
         await pilot.pause()
         assert rows.highlighted == 19
         assert rows.virtual_size.height == rows.option_count
+        assert rows.styles.scrollbar_size_vertical == 0
         assert rows.scroll_offset.y > 0
         y = rows.highlighted - rows.scroll_offset.y
         visible = rows.render_line(y).text
@@ -101,12 +102,12 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
     app = SpotiApp(LivePlayback(fetch), context_tracks=tracks, saved_items=saved)
     async with app.run_test(size=(90, 23)) as pilot:
         await app.workers.wait_for_complete()
-        await pilot.press("f2")
+        await pilot.press("ctrl+g")
         await app.workers.wait_for_complete()
         app.screen.query_one("#list-playlist", OptionList).focus()
         await pilot.press("enter")
         await app.workers.wait_for_complete()
-        rows = app.screen.query_one(TrackList)
+        rows = app.screen.query_one("#detail-tracks", TrackList)
         header = app.screen.query_one("#track-columns", Static)
         header_region = header.region
         first = rows.render_line(0)
@@ -115,6 +116,7 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
             "…" in first.text and "Test Artist" in first.text and "1:23" in first.text
         )
         assert cell_len(first.text) == rows.scrollable_content_region.width
+        assert rows.styles.scrollbar_size_vertical == 0
         labels = header.render_line(0).text
         assert all(label in labels for label in ("Song", "Artist", "Length"))
         assert cell_len(first.text.split("Test Artist")[0]) == labels.index("Artist")
@@ -144,6 +146,12 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         assert selected.text.startswith("> Song 19")
         assert any(
             segment.style and segment.style.color == PLAYING_STYLE.color
+            for segment in selected
+        )
+        assert any(
+            segment.style
+            and segment.style.bgcolor
+            and segment.style.bgcolor.name == "#303245"
             for segment in selected
         )
 
@@ -200,7 +208,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             saved_items=client.get_saved_items,
         )
         async with app.run_test() as pilot:
-            await pilot.press("f2")
+            await pilot.press("ctrl+g")
             await app.workers.wait_for_complete()
             app.screen.query_one("#browser-sections", OptionList).focus()
             await pilot.press("end", "enter")

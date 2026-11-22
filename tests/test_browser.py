@@ -5,6 +5,7 @@ from textual.widgets import Input, OptionList, ProgressBar, Static
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback, PlaybackCommand, PlaybackSnapshot, Track
 from spoti_cli.screens.browser import Browser
+from spoti_cli.screens.library import ACTIVE_STYLE, SidebarRows
 from spoti_cli.screens.now_playing import NowPlaying
 from spoti_cli.spotify.errors import SpotifyError
 from spoti_cli.spotify.search import LibraryPage, SearchCategory, SearchResult
@@ -45,12 +46,20 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
     async with app.run_test(size=(78, 23)) as pilot:
         await app.workers.wait_for_complete()
         assert isinstance(app.screen, NowPlaying)
-        await pilot.press("f2")
+        await pilot.press("ctrl+g")
         await app.workers.wait_for_complete()
         browser = app.screen
         assert isinstance(browser, Browser)
         sidebar = browser.query_one("#browser-sidebar")
         content = browser.query_one("#browser-content")
+        sections = browser.query_one("#browser-sections", SidebarRows)
+        boxes = [
+            browser.query_one(f"#sidebar-{name.lower()}")
+            for name in ("Search", "Library", "Playlists")
+        ]
+        assert [box.border_title for box in boxes] == ["Search", "Library", "Playlists"]
+        assert all(box.styles.border_top[0] == "double" for box in boxes)
+        assert boxes[0].region.height < boxes[1].region.height
         assert content.region.width > sidebar.region.width
         assert (
             str(browser.query_one("#mini-player", Static).render())
@@ -62,7 +71,17 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         await app.workers.wait_for_complete()
         rows = browser.query_one("#list-track", OptionList)
         assert browser.focused is rows
-        assert str(rows.get_option_at_index(0).prompt).startswith("> First")
+        assert rows.render_line(0).text.startswith("> First")
+        assert sections.active_index == 0
+        sections.focus()
+        await pilot.press("down")
+        assert sections.highlighted == 1 and sections.active_index == 0
+        assert any(
+            segment.style and segment.style.color == ACTIVE_STYLE.color
+            for segment in sections.render_line(0)
+        )
+        assert sections.render_line(1).text.startswith("> Saved Albums")
+        rows.focus()
         await pilot.press("down", "p")
         await app.workers.wait_for_complete()
         assert commands == [PlaybackCommand.PLAY]
@@ -75,9 +94,9 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         assert browser.focused in sidebar.walk_children()
         await pilot.press("f6")
         assert browser.focused is rows
-        await pilot.press("f2")
+        await pilot.press("ctrl+g")
         assert isinstance(app.screen, NowPlaying)
-        await pilot.press("f2")
+        await pilot.press("ctrl+g")
         assert app.screen is browser
         assert rows.highlighted == 1
         await pilot.resize_terminal(42, 24)
@@ -109,9 +128,14 @@ async def test_browser_live_search_loading_empty_error_and_back() -> None:
 
     app = SpotiApp(LivePlayback(), search, saved_items=saved)
     async with app.run_test() as pilot:
-        await pilot.press("f2")
+        await pilot.press("ctrl+g")
         browser = app.screen
         query = browser.query_one(Input)
+        assert browser.focused is query
+        await pilot.press("ctrl+g")
+        assert isinstance(app.screen, NowPlaying)
+        await pilot.press("ctrl+g")
+        assert app.screen is browser and browser.focused is query
         status = browser.query_one("#search-status", Static)
         query.value = "empty"
         await asyncio.wait_for(started.wait(), 2)

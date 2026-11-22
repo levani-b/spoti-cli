@@ -10,7 +10,7 @@ from textual.widgets.option_list import Option
 
 from ..playback import LivePlayback, PlaybackCommand
 from ..spotify.search import SearchCategory
-from .library import Library, OpenLibraryDetail, SavedItems
+from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
 from .mini_player import MiniPlayer, format_time
 from .now_playing import PLAYBACK_BINDINGS
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
@@ -20,7 +20,7 @@ from .track_list import PlayingRows
 class Browser(Screen[None]):
     BINDINGS = [
         *PLAYBACK_BINDINGS,
-        Binding("f2", "app.pop_screen", "Now Playing"),
+        Binding("ctrl+g", "app.pop_screen", "Now Playing", priority=True),
         Binding("escape", "back", "Back"),
         Binding("f6", "focus_pane", "Switch pane"),
         Binding("slash", "focus_search", "Search"),
@@ -58,17 +58,28 @@ class Browser(Screen[None]):
     def compose(self) -> ComposeResult:
         with Horizontal(id="browser-body"):
             with Vertical(id="browser-sidebar"):
-                yield Input(placeholder="Search Spotify", id="search-query")
-                yield Static("Library", classes="browser-heading")
-                yield OptionList(
-                    Option("  Liked Songs", id="track"),
-                    Option("  Saved Albums", id="album"),
-                    Option("  Recently Played", id="recent"),
-                    id="browser-sections",
-                )
-                yield Static("Playlists", classes="browser-heading")
-                yield self.library.playlist_status
-                yield self.library.playlist_rows
+                with Vertical(
+                    id="sidebar-search", classes="sidebar-section"
+                ) as section:
+                    section.border_title = "Search"
+                    yield Input(placeholder="Search Spotify", id="search-query")
+                with Vertical(
+                    id="sidebar-library", classes="sidebar-section"
+                ) as section:
+                    section.border_title = "Library"
+                    yield SidebarRows(
+                        Option("  Liked Songs", id="track"),
+                        Option("  Saved Albums", id="album"),
+                        Option("  Recently Played", id="recent"),
+                        id="browser-sections",
+                        compact=True,
+                    )
+                with Vertical(
+                    id="sidebar-playlists", classes="sidebar-section"
+                ) as section:
+                    section.border_title = "Playlists"
+                    yield self.library.playlist_status
+                    yield self.library.playlist_rows
             with Vertical(id="browser-content"):
                 yield self.search
                 yield self.library
@@ -83,7 +94,7 @@ class Browser(Screen[None]):
                 )
                 yield Static("— / —", id="browser-time")
             yield Static(
-                "[F2] Now Playing  [F6] Pane  [Tab] Focus  [m] More  [Esc] Back",
+                "[Ctrl+G] Now Playing  [Tab] Focus  [F6] Pane  [m] More  [Esc] Back",
                 id="browser-keys",
                 markup=False,
             )
@@ -118,6 +129,22 @@ class Browser(Screen[None]):
         self._mode = "search"
         self.search.display = True
         self.library.display = False
+        self._set_sidebar_active()
+
+    def _set_sidebar_active(
+        self, category: SearchCategory | None = None, playlist_index: int | None = None
+    ) -> None:
+        sections = self.query_one("#browser-sections", SidebarRows)
+        index = next(
+            (
+                index
+                for index, option in enumerate(sections.options)
+                if option.id == category
+            ),
+            None,
+        )
+        sections.set_active(index)
+        self.library.playlist_rows.set_active(playlist_index)
 
     def _submit(self, value: str, *, focus_results: bool) -> None:
         self._query_timer = None
@@ -181,6 +208,10 @@ class Browser(Screen[None]):
         self.library.display = False
         self.search.display = True
         self.search.open_detail(event.category, event.result)
+        self._set_sidebar_active(
+            event.category,
+            event.index if event.category is SearchCategory.PLAYLIST else None,
+        )
 
     def _show_library(self, category: SearchCategory) -> None:
         self._cancel_query()
@@ -190,6 +221,7 @@ class Browser(Screen[None]):
         self.search.display = False
         self.library.display = True
         self.library.activate(category)
+        self._set_sidebar_active(category)
 
     def action_focus_search(self) -> None:
         if self._mode != "search":

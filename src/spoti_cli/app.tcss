@@ -92,7 +92,7 @@ NowPlaying.compact #artwork-pixels {
 }
 
 #search-tabs Tab.-active {
-    color: #b8cc91;
+    color: #edbc75;
     text-style: bold;
 }
 
@@ -114,7 +114,7 @@ NowPlaying.compact #artwork-pixels {
 }
 
 #search-results > .option-list--option-highlighted {
-    background: #3b4037;
+    background: #303245;
     color: #e2d5ae;
 }
 
@@ -158,7 +158,7 @@ Search.browse-tracks #detail-tracks, Search.browse-artist #artist-releases {
 
 #detail-tracks > .option-list--option-highlighted,
 #artist-releases > .option-list--option-highlighted {
-    background: #3b4037;
+    background: #303245;
     color: #e2d5ae;
 }
 
@@ -172,19 +172,18 @@ Search.browse-tracks #detail-metadata {
     text-overflow: ellipsis;
 }
 
-#track-columns {
+.track-columns, Library .saved-page .track-columns {
     height: 1;
-    padding-right: 1;
-    color: #b8cc91;
+    padding: 0;
+    color: #edbc75;
     text-style: bold;
 }
 
-#detail-tracks {
-    scrollbar-gutter: stable;
-    scrollbar-size-vertical: 1;
+Browser OptionList, Browser VerticalScroll {
+    scrollbar-size: 0 0;
 }
 
-#detail-tracks > .option-list--option {
+#detail-tracks > .option-list--option, #list-track > .option-list--option {
     padding: 0;
 }
 
@@ -229,7 +228,7 @@ Library OptionList {
 }
 
 Library OptionList > .option-list--option-highlighted {
-    background: #3b4037;
+    background: #303245;
     color: #e2d5ae;
 }
 
@@ -240,11 +239,26 @@ Library OptionList > .option-list--option-highlighted {
 
 #browser-sidebar {
     width: 27%;
-    min-width: 17;
+    min-width: 19;
     max-width: 32;
     height: 100%;
+}
+
+.sidebar-section {
     border: double #b9aa7e;
-    padding: 0 1;
+    border-title-color: #edbc75;
+}
+
+#sidebar-search {
+    height: 3;
+}
+
+#sidebar-library {
+    height: 5;
+}
+
+#sidebar-playlists {
+    height: 1fr;
 }
 
 #browser-content {
@@ -271,6 +285,8 @@ Library OptionList > .option-list--option-highlighted {
 
 #browser-sections {
     height: 3;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
 }
 
 #list-playlist {
@@ -282,7 +298,7 @@ Library OptionList > .option-list--option-highlighted {
 #browser-sections > .option-list--option-highlighted,
 #list-playlist > .option-list--option-highlighted {
     color: #e2d5ae;
-    background: #3b4037;
+    background: #303245;
 }
 
 #status-playlist {
@@ -328,7 +344,7 @@ Browser.narrow #browser-sidebar {
     max-width: 100%;
     min-width: 0;
     height: 48%;
-    min-height: 10;
+    min-height: 12;
 }
 
 Browser.narrow #browser-content {
