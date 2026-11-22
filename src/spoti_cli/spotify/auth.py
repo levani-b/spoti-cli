@@ -24,8 +24,9 @@ REDIRECT_URI = f"http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"
 READ_SCOPE = "user-read-playback-state"
 MODIFY_SCOPE = "user-modify-playback-state"
 PLAYLIST_SCOPE = "playlist-read-private"
+COLLABORATIVE_SCOPE = "playlist-read-collaborative"
 LIBRARY_SCOPE = "user-library-read"
-SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE} {PLAYLIST_SCOPE} {LIBRARY_SCOPE}"
+SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE} {PLAYLIST_SCOPE} {LIBRARY_SCOPE} {COLLABORATIVE_SCOPE}"
 
 
 @dataclass(frozen=True)
@@ -222,11 +223,18 @@ class SpotifyAuth:
         modify: bool = False,
         read_playlist: bool = False,
         read_library: bool = False,
+        list_playlists: bool = False,
     ) -> str:
         async with self._lock:
             tokens = self._tokens or self.store.load()
             if tokens is None:
                 raise SignInRequired("Connect your Spotify account.")
+            if list_playlists and not {PLAYLIST_SCOPE, COLLABORATIVE_SCOPE}.issubset(
+                tokens.scope.split()
+            ):
+                raise SignInRequired(
+                    "Spotify needs permission to list private and collaborative playlists."
+                )
             if modify and MODIFY_SCOPE not in tokens.scope.split():
                 raise SignInRequired("Press r to authorize playback controls.")
             if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():
@@ -254,6 +262,12 @@ class SpotifyAuth:
             if read_library and LIBRARY_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
                     "Spotify needs permission to read your saved library."
+                )
+            if list_playlists and not {PLAYLIST_SCOPE, COLLABORATIVE_SCOPE}.issubset(
+                tokens.scope.split()
+            ):
+                raise SignInRequired(
+                    "Spotify needs permission to list private and collaborative playlists."
                 )
             return tokens.access_token
 

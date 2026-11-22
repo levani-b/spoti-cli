@@ -142,7 +142,12 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
 async def test_library_permission_error_refresh_and_empty_states(tmp_path) -> None:
     store = TokenStore("client-id", tmp_path)
     store.save(
-        Tokens("old", "refresh", time() + 3600, SCOPE.removesuffix(f" {LIBRARY_SCOPE}"))
+        Tokens(
+            "old",
+            "refresh",
+            time() + 3600,
+            " ".join(scope for scope in SCOPE.split() if scope != LIBRARY_SCOPE),
+        )
     )
     requests = []
 

@@ -30,9 +30,11 @@ PLAYER_URL = "https://api.spotify.com/v1/me/player"
 SEARCH_URL = "https://api.spotify.com/v1/search"
 ALBUMS_URL = "https://api.spotify.com/v1/albums/"
 ARTISTS_URL = "https://api.spotify.com/v1/artists/"
+MY_PLAYLISTS_URL = "https://api.spotify.com/v1/me/playlists"
 SAVED_URLS = {
     SearchCategory.TRACK: "https://api.spotify.com/v1/me/tracks",
     SearchCategory.ALBUM: "https://api.spotify.com/v1/me/albums",
+    SearchCategory.PLAYLIST: MY_PLAYLISTS_URL,
 }
 PLAYLISTS_URL = "https://api.spotify.com/v1/playlists/"
 ACTION_NAMES = {
@@ -232,10 +234,9 @@ class SpotifyClient:
         body = None
         if command is PlaybackCommand.PLAY:
             if isinstance(value, ContextPlayback):
-                body = {
-                    "context_uri": value.uri,
-                    "offset": {"position": value.position},
-                }
+                body = {"context_uri": value.uri}
+                if value.position is not None:
+                    body["offset"] = {"position": value.position}
             elif isinstance(value, str):
                 body = {"uris": [value]}
         await self._api_request(method, f"{PLAYER_URL}/{command}", params, body)
@@ -251,9 +252,13 @@ class SpotifyClient:
             raise RateLimited(remaining, self._rate_limit_message)
         modify = method != "GET"
         read_playlist = method == "GET" and url.startswith(PLAYLISTS_URL)
-        read_library = url in SAVED_URLS.values()
+        list_playlists = url == MY_PLAYLISTS_URL
+        read_library = url in SAVED_URLS.values() and not list_playlists
         token = await self.auth.access_token(
-            modify=modify, read_playlist=read_playlist, read_library=read_library
+            modify=modify,
+            read_playlist=read_playlist,
+            read_library=read_library,
+            list_playlists=list_playlists,
         )
         response = await self._request(method, url, token, params, body)
         if response.status_code == 401:
@@ -262,6 +267,7 @@ class SpotifyClient:
                 modify=modify,
                 read_playlist=read_playlist,
                 read_library=read_library,
+                list_playlists=list_playlists,
             )
             response = await self._request(method, url, token, params, body)
         if response.is_success:
@@ -326,20 +332,22 @@ class SpotifyClient:
             raise SpotifyError(
                 "Spotify only provides tracks for playlists you own or collaborate on."
             )
-        if read_library:
+        if list_playlists or read_library:
+            resource = "your playlists" if list_playlists else "your saved library"
             if response.status_code == 403:
                 if (
                     "insufficient_scope"
                     in response.headers.get("WWW-Authenticate", "").lower()
                 ):
                     raise SignInRequired(
-                        "Spotify needs permission to read your saved library."
+                        f"Spotify needs permission to read {resource}."
                     )
+                access = "playlist" if list_playlists else "library"
                 raise SpotifyError(
-                    "Spotify denied library access. Check your app permissions."
+                    f"Spotify denied {access} access. Check your app permissions."
                 )
             raise SpotifyError(
-                f"Spotify could not load your saved library ({response.status_code})."
+                f"Spotify could not load {resource} ({response.status_code})."
             )
         if url.startswith(ARTISTS_URL):
             raise SpotifyError(

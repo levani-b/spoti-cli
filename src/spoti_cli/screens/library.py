@@ -16,13 +16,14 @@ from .mini_player import MiniPlayer
 from .search import ContextTracks, Search
 
 SavedItems = Callable[[SearchCategory, int], Awaitable[LibraryPage]]
-CATEGORIES = (SearchCategory.TRACK, SearchCategory.ALBUM)
+CATEGORIES = (SearchCategory.TRACK, SearchCategory.ALBUM, SearchCategory.PLAYLIST)
 
 
 class Library(Screen[None]):
     BINDINGS = [
         Binding("1", "category('track')", "Saved Tracks"),
         Binding("2", "category('album')", "Saved Albums"),
+        Binding("3", "category('playlist')", "My Playlists"),
         Binding("m", "more", "More / Retry"),
         Binding("escape", "app.pop_screen", "Back"),
     ]
@@ -55,6 +56,7 @@ class Library(Screen[None]):
             yield Tabs(
                 Tab("1 Saved Tracks", id="track"),
                 Tab("2 Saved Albums", id="album"),
+                Tab("3 My Playlists", id="playlist"),
                 id="search-tabs",
             )
             for category in CATEGORIES:
@@ -62,7 +64,7 @@ class Library(Screen[None]):
                     yield Static(id=f"status-{category}", markup=False)
                     yield OptionList(id=f"list-{category}")
             yield Static(
-                "[1/2] Category  [↑/↓] Select  [Enter] Open/Play  [m] More/Retry  [Esc] Back",
+                "[1–3] Category  [↑/↓] Select  [Enter] Open/Play  [m] More/Retry  [Esc] Back",
                 id="search-shortcuts",
                 markup=False,
             )
@@ -101,7 +103,12 @@ class Library(Screen[None]):
     @work
     async def _load_page(self, category: SearchCategory, offset: int) -> None:
         status = self.query_one(f"#status-{category}", Static)
-        status.update(f"Loading saved {category.label.lower()}…")
+        label = (
+            "playlists"
+            if category is SearchCategory.PLAYLIST
+            else f"saved {category.label.lower()}"
+        )
+        status.update(f"Loading {label}…")
         try:
             page = await self.saved_items(category, offset)
         except SpotifyError as error:
@@ -119,7 +126,7 @@ class Library(Screen[None]):
         rows = self.query_one(f"#list-{category}", OptionList)
         rows.add_options(self._option(item, category) for item in page.items)
         if not self._items[category]:
-            status.update(f"No saved {category.label.lower()} on the loaded pages.")
+            status.update(f"No {label} on the loaded pages.")
         elif page.next_offset is not None:
             status.update("More items available. Press m to load.")
         else:
@@ -146,6 +153,10 @@ class Library(Screen[None]):
             year = dict(item.metadata).get("Released", "")[:4]
             if len(year) == 4 and year.isdigit():
                 parts.append(year)
+        elif category is SearchCategory.PLAYLIST:
+            count = dict(item.metadata).get("Track count")
+            if count is not None:
+                parts.append(f"{count} {'track' if count == '1' else 'tracks'}")
         label = " · ".join(parts)
         if not item.uri:
             label += " [unavailable]"
@@ -172,9 +183,14 @@ class Library(Screen[None]):
         result = self._items[self.category][event.option_index]
         if not result.uri:
             return
-        if self.category is SearchCategory.ALBUM:
+        if self.category is not SearchCategory.TRACK:
             self.app.push_screen(
-                Search(self.playback, None, self.context_tracks, initial_album=result)
+                Search(
+                    self.playback,
+                    None,
+                    self.context_tracks,
+                    initial_detail=(self.category, result),
+                )
             )
         elif not self._playing:
             self._playing = True

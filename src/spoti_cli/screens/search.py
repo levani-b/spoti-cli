@@ -31,6 +31,7 @@ CATEGORIES = tuple(SearchCategory)
 class Search(Screen[None]):
     BINDINGS = [
         Binding("escape", "back", "Back"),
+        Binding("p", "play_playlist", "Play playlist"),
         Binding("m", "more_tracks", "Load more / retry"),
         Binding("a", "release_group('album')", "Albums"),
         Binding("s", "release_group('single')", "Singles"),
@@ -49,14 +50,14 @@ class Search(Screen[None]):
         context_tracks: ContextTracks | None = None,
         artist_releases: ArtistReleases | None = None,
         *,
-        initial_album: SearchResult | None = None,
+        initial_detail: tuple[SearchCategory, SearchResult] | None = None,
     ) -> None:
         super().__init__()
         self.playback = playback
         self.search_catalog = search_catalog
         self.context_tracks = context_tracks
         self.artist_releases = artist_releases
-        self.initial_album = initial_album
+        self.initial_detail = initial_detail
         self.category = SearchCategory.TRACK
         self._results: list[SearchResult] = []
         self._marked_results: dict[str | None, int] = {}
@@ -77,7 +78,9 @@ class Search(Screen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="search-panel"):
             yield Static(
-                "spoti-cli / Album" if self.initial_album else "spoti-cli / Search",
+                f"spoti-cli / {self.initial_detail[0].title()}"
+                if self.initial_detail
+                else "spoti-cli / Search",
                 id="search-header",
             )
             yield Tabs(
@@ -111,7 +114,11 @@ class Search(Screen[None]):
             yield MiniPlayer(self.playback)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
-        if action == "category" and self.initial_album is not None:
+        if action == "play_playlist":
+            return self.has_class("browse-tracks") and bool(
+                self._context_uri and self._context_uri.startswith("spotify:playlist:")
+            )
+        if action == "category" and self.initial_detail is not None:
             return False
         if action == "more_tracks":
             return self.has_class("browse-tracks") or self.has_class("browse-artist")
@@ -136,7 +143,7 @@ class Search(Screen[None]):
         self._submit(field.value)
 
     def action_back(self) -> None:
-        if self.initial_album is not None:
+        if self.initial_detail is not None:
             self.app.pop_screen()
         elif self.has_class("browse-tracks") and self._artist is not None:
             self._detail_id += 1
@@ -160,11 +167,12 @@ class Search(Screen[None]):
         self.workers.cancel_group(self, "artist-releases")
 
     def on_mount(self) -> None:
-        if self.initial_album is None:
+        if self.initial_detail is None:
             self.query_one(Input).focus()
         else:
-            self.add_class("album-only")
-            self._show_detail(self.initial_album, SearchCategory.ALBUM)
+            self.add_class("detail-only")
+            category, result = self.initial_detail
+            self._show_detail(result, category)
         self._show_playback()
         self.set_interval(0.25, self._show_playback)
         self.set_interval(5, self._poll_playback)
@@ -258,11 +266,7 @@ class Search(Screen[None]):
                     target = ContextPlayback(
                         self._context_uri, track.position, track.result.uri
                     )
-                    self._playing = True
-                    self.query_one("#detail-status", Static).update(
-                        "Starting playback…"
-                    )
-                    self.app.run_worker(self._play_context(target, self._detail_id))
+                    self._start_context(target)
             return
         if event.option_index >= len(self._results):
             return
@@ -291,9 +295,10 @@ class Search(Screen[None]):
         self._next_offset = 0
         self._marked_results.pop("detail-tracks", None)
         self.query_one("#detail-tracks", OptionList).clear_options()
-        self.query_one("#detail-shortcuts", Static).update(
-            "[↑/↓] Select  [Enter] Play  [m] More/Retry  [Esc] Back"
-        )
+        shortcuts = "[↑/↓] Select  [Enter] Play  [m] More/Retry  [Esc] Back"
+        if category is SearchCategory.PLAYLIST and result.uri:
+            shortcuts += "\n[p] Play playlist"
+        self.query_one("#detail-shortcuts", Static).update(shortcuts)
         if self.context_tracks is None or result.uri is None:
             self.query_one("#detail-status", Static).update("Track list unavailable.")
         else:
@@ -472,6 +477,17 @@ class Search(Screen[None]):
                 )
             if offset == 0 or self.focused is not rows:
                 rows.focus()
+
+    def action_play_playlist(self) -> None:
+        if self._context_uri and self._context_uri.startswith("spotify:playlist:"):
+            self._start_context(ContextPlayback(self._context_uri))
+
+    def _start_context(self, target: ContextPlayback) -> None:
+        if self._playing:
+            return
+        self._playing = True
+        self.query_one("#detail-status", Static).update("Starting playback…")
+        self.app.run_worker(self._play_context(target, self._detail_id))
 
     async def _play_context(self, target: ContextPlayback, detail_id: int) -> None:
         try:

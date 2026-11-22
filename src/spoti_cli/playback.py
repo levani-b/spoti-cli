@@ -28,8 +28,8 @@ class PlaybackCommand(StrEnum):
 @dataclass(frozen=True)
 class ContextPlayback:
     uri: str
-    position: int
-    track_uri: str
+    position: int | None = None
+    track_uri: str | None = None
 
 
 PlaybackValue = int | bool | str | ContextPlayback | None
@@ -227,6 +227,8 @@ class LivePlayback:
             return True
         if command in (PlaybackCommand.PLAY, PlaybackCommand.PAUSE):
             if isinstance(value, ContextPlayback):
+                if value.track_uri is None:
+                    return not current.is_playing or current.context_uri != value.uri
                 return (
                     not current.is_playing
                     or current.track.uri != value.track_uri

@@ -55,6 +55,8 @@ class LibraryPage:
 
 
 def parse_saved_item(category: SearchCategory, entry: object) -> SearchResult | None:
+    if category is SearchCategory.PLAYLIST:
+        return parse_result(category, entry)
     if not isinstance(entry, dict) or not isinstance(item := entry.get(category), dict):
         return None
     if category is SearchCategory.ALBUM:
@@ -95,7 +97,15 @@ def parse_result(category: SearchCategory, item: object) -> SearchResult | None:
         owner = item.get("owner")
         if isinstance(owner, dict):
             byline = _text(owner.get("display_name")) or _text(owner.get("id"))
-        fields = (("Owner", byline), ("Description", _text(item.get("description"))))
+        summary = item.get("items")
+        count = summary.get("total") if isinstance(summary, dict) else None
+        if type(count) is not int and isinstance(legacy := item.get("tracks"), dict):
+            count = legacy.get("total")
+        fields = (
+            ("Owner", byline),
+            ("Track count", str(count) if type(count) is int and count >= 0 else ""),
+            ("Description", _text(item.get("description"))),
+        )
     uri = _text(item.get("uri"))
     if not uri and (identifier := _text(item.get("id"))):
         uri = f"spotify:{category}:{identifier}"

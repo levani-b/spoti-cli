@@ -181,7 +181,7 @@ Search.show-detail #search-results, Search.show-detail #search-shortcuts {
     display: none;
 }
 
-Search.album-only #search-tabs {
+Search.detail-only #search-tabs {
     display: none;
 }
 
