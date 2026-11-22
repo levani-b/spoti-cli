@@ -183,7 +183,9 @@ Browser OptionList, Browser VerticalScroll {
     scrollbar-size: 0 0;
 }
 
-#detail-tracks > .option-list--option, #list-track > .option-list--option {
+#detail-tracks > .option-list--option,
+#list-track > .option-list--option,
+#list-recent > .option-list--option {
     padding: 0;
 }
 

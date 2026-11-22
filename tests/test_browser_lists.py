@@ -213,13 +213,16 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             app.screen.query_one("#browser-sections", OptionList).focus()
             await pilot.press("end", "enter")
             await app.workers.wait_for_complete()
-            rows = app.screen.query_one("#list-recent", OptionList)
+            rows = app.screen.query_one("#list-recent", TrackList)
+            header = app.screen.query_one("#recent-columns", Static).render_line(0).text
+            first = rows.render_line(0).text
             assert rows.option_count == 3
             assert rows.get_option_at_index(2).disabled
-            assert (
-                str(rows.get_option_at_index(0).prompt)
-                == "> History Song · History Artist · History Album"
-            )
+            assert first.startswith("> History Song")
+            assert header.index("Artist") == first.index("History Artist")
+            assert header.rstrip().endswith("Length")
+            assert first.rstrip().endswith("2:00")
+            assert "History Album" not in first
             assert any(
                 segment.style and segment.style.color == PLAYING_STYLE.color
                 for segment in rows.render_line(1)
@@ -227,6 +230,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
             assert rows.highlighted == 1
+            assert rows.render_line(1).text.startswith("> History Song")
     assert played == [b'{"uris":["spotify:track:history"]}']
     assert calls.count("/v1/me/player/recently-played") == 1
 

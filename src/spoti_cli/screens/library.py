@@ -17,10 +17,8 @@ from ..spotify.search import ContextTrack, LibraryPage, SearchCategory, SearchRe
 from .mini_player import MiniPlayer
 from .track_list import (
     PagedOptionList,
-    PlayingRows,
     TrackColumns,
     TrackList,
-    TrackOption,
     option_index,
 )
 
@@ -37,6 +35,7 @@ LABELS = {
     SearchCategory.PLAYLIST: "My Playlists",
     SearchCategory.RECENT: "Recently Played",
 }
+TRACK_CATEGORIES = (SearchCategory.TRACK, SearchCategory.RECENT)
 
 
 ACTIVE_STYLE = Style(color="#edbc75", bold=True)
@@ -104,15 +103,15 @@ class Library(Vertical):
                     yield Static("Select a playlist from the sidebar.")
                 else:
                     yield Static(id=f"status-{category}", markup=False)
-                    if category is SearchCategory.TRACK:
+                    if category in TRACK_CATEGORIES:
                         yield Static(
                             TrackColumns("Song", "Artist", "Length"),
-                            id="liked-columns",
+                            id="liked-columns"
+                            if category is SearchCategory.TRACK
+                            else "recent-columns",
                             classes="track-columns",
                         )
                         yield TrackList(id=f"list-{category}")
-                    elif category is SearchCategory.RECENT:
-                        yield PlayingRows(id=f"list-{category}")
                     else:
                         yield OptionList(id=f"list-{category}")
 
@@ -140,17 +139,17 @@ class Library(Vertical):
         self._load_page(category, offset)
 
     def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
-        category = SearchCategory.TRACK
+        category = self.category
         if (
             self.display
-            and self.category is category
+            and category in TRACK_CATEGORIES
             and category not in self._failed
             and event.loaded_count == self.rows(category).option_count
         ):
             self.action_more(category)
 
     def more_or_retry(self) -> None:
-        if self.category is not SearchCategory.TRACK or self.category in self._failed:
+        if self.category not in TRACK_CATEGORIES or self.category in self._failed:
             self.action_more()
 
     @work
@@ -195,7 +194,7 @@ class Library(Vertical):
             rows.add_options(self._option(item, category) for item in page.items)
         if not self._items[category]:
             status.update(f"No {label} on the loaded pages.")
-        elif page.next_offset is not None and category is not SearchCategory.TRACK:
+        elif page.next_offset is not None and category not in TRACK_CATEGORIES:
             status.update("More items available. Press m to load.")
         else:
             status.update("")
@@ -221,10 +220,6 @@ class Library(Vertical):
         parts = [item.name]
         if item.byline:
             parts.append(item.byline)
-        if category is SearchCategory.RECENT and (
-            album := dict(item.metadata).get("Album")
-        ):
-            parts.append(album)
         if category is SearchCategory.ALBUM:
             year = dict(item.metadata).get("Released", "")[:4]
             if len(year) == 4 and year.isdigit():
@@ -232,8 +227,6 @@ class Library(Vertical):
         label = " · ".join(parts)
         if not item.uri:
             label += " [unavailable]"
-        if category is SearchCategory.RECENT:
-            return TrackOption(Text(f"  {label}"), item.uri, disabled=not item.uri)
         return Option(Text(f"  {label}"), disabled=not item.uri)
 
     def on_option_list_option_highlighted(
