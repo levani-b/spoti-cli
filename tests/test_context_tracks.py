@@ -111,13 +111,16 @@ async def test_browse_page_and_play_exact_context_position(tmp_path, kind) -> No
             assert tracks.option_count == 3
             assert tracks.get_option_at_index(1).disabled
             assert tracks.get_option_at_index(2).disabled
-            assert str(tracks.get_option_at_index(0).prompt) == "> Duplicate · Artist"
-            await pilot.press("m")
+            assert tracks.render_line(0).text.startswith("> Duplicate")
+            await pilot.press("down")
             await app.workers.wait_for_complete()
             assert tracks.option_count == 4
             await pilot.press("down")
             assert tracks.highlighted == 3
-            assert str(tracks.get_option_at_index(3).prompt) == "> Duplicate · Artist"
+            assert any(
+                tracks.render_line(y).text.startswith("> Duplicate")
+                for y in range(tracks.size.height)
+            )
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert "No active Spotify device" in str(

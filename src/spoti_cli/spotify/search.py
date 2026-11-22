@@ -7,6 +7,7 @@ class SearchCategory(StrEnum):
     ARTIST = "artist"
     ALBUM = "album"
     PLAYLIST = "playlist"
+    RECENT = "recent"
 
     @property
     def label(self) -> str:
@@ -25,12 +26,14 @@ class SearchResult:
 class ContextTrack:
     position: int
     result: SearchResult
+    duration_ms: int | None = None
 
 
 @dataclass(frozen=True)
 class TrackPage:
     tracks: list[ContextTrack]
     next_offset: int | None
+    total: int | None = None
 
 
 class ReleaseGroup(StrEnum):
@@ -123,6 +126,8 @@ def parse_context_track(item: object, position: int, playlist: bool) -> ContextT
         local = item.get("is_local") is True
         item = item.get("item", item.get("track"))
     if isinstance(item, dict):
+        duration = item.get("duration_ms")
+        duration_ms = duration if type(duration) is int and duration >= 0 else None
         result = parse_result(SearchCategory.TRACK, item)
         if (
             result
@@ -131,9 +136,12 @@ def parse_context_track(item: object, position: int, playlist: bool) -> ContextT
             and item.get("is_playable") is not False
             and not item.get("restrictions")
         ):
-            return ContextTrack(position, result)
+            return ContextTrack(position, result, duration_ms)
         name = _text(item.get("name")) or "Unavailable item"
-        return ContextTrack(position, SearchResult(f"{name} [unavailable]"))
+        byline = _names(item.get("artists"))
+        return ContextTrack(
+            position, SearchResult(f"{name} [unavailable]", byline), duration_ms
+        )
     return ContextTrack(position, SearchResult("Unavailable item"))
 
 

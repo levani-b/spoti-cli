@@ -206,7 +206,7 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
 
             for key, category, row, metadata in (
                 ("2", "artist", "> Relay", "Genres: rock"),
-                ("3", "album", "> Relay Live · Relay", "Released: 2025"),
+                ("3", "album", "> Relay Live · Relay", "Year: 2025"),
                 ("4", "playlist", "> Relay Mix · Listener", "Owner: Listener"),
             ):
                 await pilot.press(key)

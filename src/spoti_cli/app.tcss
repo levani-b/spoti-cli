@@ -1,8 +1,8 @@
 NowPlaying, Browser {
     align: center top;
     overflow-y: auto;
-    background: #17171e;
-    color: #e2d5ae;
+    background: ansi_default;
+    color: ansi_default;
 }
 
 #player {
@@ -76,18 +76,19 @@ NowPlaying.compact #artwork-pixels {
 }
 
 #search-query {
-    background: #17171e;
-    color: #e2d5ae;
+    background: ansi_default;
+    color: ansi_default;
     border: none;
 }
 
 #search-query:focus {
     background: #24272a;
+    color: #e2d5ae;
 }
 
 #search-tabs {
     color: #b9aa7e;
-    background: #17171e;
+    background: ansi_default;
 }
 
 #search-tabs Tab.-active {
@@ -107,8 +108,8 @@ NowPlaying.compact #artwork-pixels {
 
 #search-results {
     height: 1fr;
-    background: #17171e;
-    color: #e2d5ae;
+    background: ansi_default;
+    color: ansi_default;
     border: none;
 }
 
@@ -133,7 +134,7 @@ NowPlaying.compact #artwork-pixels {
     height: 1fr;
 }
 
-#detail-status, #detail-tracks, #release-groups, #release-status, #artist-releases {
+#detail-status, #detail-tracks, #track-columns, #release-groups, #release-status, #artist-releases {
     display: none;
 }
 
@@ -143,15 +144,15 @@ Search.browse-tracks #detail-info, Search.browse-artist #detail-info {
 }
 
 Search.browse-tracks #detail-status, Search.browse-artist #release-status,
-Search.browse-artist #release-groups {
+Search.browse-artist #release-groups, Search.browse-tracks #track-columns {
     display: block;
 }
 
 Search.browse-tracks #detail-tracks, Search.browse-artist #artist-releases {
     display: block;
     height: 1fr;
-    background: #17171e;
-    color: #e2d5ae;
+    background: ansi_default;
+    color: ansi_default;
     border: none;
 }
 
@@ -159,6 +160,32 @@ Search.browse-tracks #detail-tracks, Search.browse-artist #artist-releases {
 #artist-releases > .option-list--option-highlighted {
     background: #3b4037;
     color: #e2d5ae;
+}
+
+Search.browse-tracks #detail-info {
+    max-height: 4;
+    overflow-x: hidden;
+}
+
+Search.browse-tracks #detail-metadata {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#track-columns {
+    height: 1;
+    padding-right: 1;
+    color: #b8cc91;
+    text-style: bold;
+}
+
+#detail-tracks {
+    scrollbar-gutter: stable;
+    scrollbar-size-vertical: 1;
+}
+
+#detail-tracks > .option-list--option {
+    padding: 0;
 }
 
 #release-groups {
@@ -196,8 +223,8 @@ Library .saved-page Static {
 
 Library OptionList {
     height: 1fr;
-    background: #17171e;
-    color: #e2d5ae;
+    background: ansi_default;
+    color: ansi_default;
     border: none;
 }
 
@@ -236,18 +263,20 @@ Library OptionList > .option-list--option-highlighted {
 }
 
 #browser-sections, #list-playlist {
-    color: #e2d5ae;
-    background: #17171e;
+    color: ansi_default;
+    background: ansi_default;
     border: none;
     padding: 0;
 }
 
 #browser-sections {
-    height: 2;
+    height: 3;
 }
 
 #list-playlist {
     height: 1fr;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
 }
 
 #browser-sections > .option-list--option-highlighted,
@@ -298,8 +327,8 @@ Browser.narrow #browser-sidebar {
     width: 100%;
     max-width: 100%;
     min-width: 0;
-    height: 42%;
-    min-height: 7;
+    height: 48%;
+    min-height: 10;
 }
 
 Browser.narrow #browser-content {

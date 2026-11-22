@@ -12,9 +12,26 @@ from ..playback import LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
 from ..spotify.search import LibraryPage, SearchCategory, SearchResult
 from .mini_player import MiniPlayer
+from .track_list import PagedOptionList, PlayingRows, TrackOption
 
 SavedItems = Callable[[SearchCategory, int], Awaitable[LibraryPage]]
-CATEGORIES = (SearchCategory.TRACK, SearchCategory.ALBUM, SearchCategory.PLAYLIST)
+CATEGORIES = (
+    SearchCategory.TRACK,
+    SearchCategory.ALBUM,
+    SearchCategory.PLAYLIST,
+    SearchCategory.RECENT,
+)
+LABELS = {
+    SearchCategory.TRACK: "Liked Songs",
+    SearchCategory.ALBUM: "Saved Albums",
+    SearchCategory.PLAYLIST: "My Playlists",
+    SearchCategory.RECENT: "Recently Played",
+}
+
+
+class PlaylistRows(OptionList):
+    def on_focus(self) -> None:
+        self.scroll_to_highlight()
 
 
 class OpenLibraryDetail(Message):
@@ -33,7 +50,7 @@ class Library(Vertical):
         super().__init__(id="browser-library")
         self.playback = playback
         self.saved_items = saved_items
-        self.playlist_rows = OptionList(id="list-playlist")
+        self.playlist_rows = PlaylistRows(id="list-playlist", compact=True)
         self.playlist_status = Static(id="status-playlist", markup=False)
         self.category = SearchCategory.TRACK
         self._items: dict[SearchCategory, list[SearchResult]] = {
@@ -44,23 +61,24 @@ class Library(Vertical):
         }
         self._visited: set[SearchCategory] = set()
         self._loading: set[SearchCategory] = set()
+        self._failed: set[SearchCategory] = set()
         self._markers: dict[str, int] = {}
         self._playing = False
 
     def compose(self) -> ComposeResult:
         for category in CATEGORIES:
             with Vertical(id=f"saved-{category}", classes="saved-page"):
-                title = (
-                    "My Playlists"
-                    if category is SearchCategory.PLAYLIST
-                    else f"Saved {category.label}"
-                )
-                yield Static(title, classes="browser-heading")
+                yield Static(LABELS[category], classes="browser-heading")
                 if category is SearchCategory.PLAYLIST:
                     yield Static("Select a playlist from the sidebar.")
                 else:
                     yield Static(id=f"status-{category}", markup=False)
-                    yield OptionList(id=f"list-{category}")
+                    if category is SearchCategory.TRACK:
+                        yield PagedOptionList(id=f"list-{category}")
+                    elif category is SearchCategory.RECENT:
+                        yield PlayingRows(id=f"list-{category}")
+                    else:
+                        yield OptionList(id=f"list-{category}")
 
     def rows(self, category: SearchCategory) -> OptionList:
         if category is SearchCategory.PLAYLIST:
@@ -82,7 +100,22 @@ class Library(Vertical):
             return
         self._visited.add(category)
         self._loading.add(category)
+        self._failed.discard(category)
         self._load_page(category, offset)
+
+    def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
+        category = SearchCategory.TRACK
+        if (
+            self.display
+            and self.category is category
+            and category not in self._failed
+            and event.loaded_count == self.rows(category).option_count
+        ):
+            self.action_more(category)
+
+    def more_or_retry(self) -> None:
+        if self.category is not SearchCategory.TRACK or self.category in self._failed:
+            self.action_more()
 
     @work
     async def _load_page(self, category: SearchCategory, offset: int) -> None:
@@ -91,22 +124,22 @@ class Library(Vertical):
             if category is SearchCategory.PLAYLIST
             else self.query_one(f"#status-{category}", Static)
         )
-        label = (
-            "playlists"
-            if category is SearchCategory.PLAYLIST
-            else f"saved {category.label.lower()}"
-        )
+        label = {
+            SearchCategory.PLAYLIST: "playlists",
+            SearchCategory.RECENT: "recently played tracks",
+        }.get(category, f"saved {category.label.lower()}")
         status.update(f"Loading {label}…")
         try:
             if self.saved_items is None:
                 raise SpotifyError("Spotify library access is unavailable.")
             page = await self.saved_items(category, offset)
         except SpotifyError as error:
+            self._failed.add(category)
             message = str(error)
             if isinstance(error, SignInRequired):
                 self.playback.needs_sign_in = True
                 message += " Press F2, then r to authorize."
-            status.update(message)
+            status.update(f"{message} [m] Retry")
             return
         finally:
             self._loading.discard(category)
@@ -117,7 +150,7 @@ class Library(Vertical):
         rows.add_options(self._option(item, category) for item in page.items)
         if not self._items[category]:
             status.update(f"No {label} on the loaded pages.")
-        elif page.next_offset is not None:
+        elif page.next_offset is not None and category is not SearchCategory.TRACK:
             status.update("More items available. Press m to load.")
         else:
             status.update("")
@@ -136,6 +169,10 @@ class Library(Vertical):
 
     @staticmethod
     def _option(item: SearchResult, category: SearchCategory) -> Option:
+        if category is SearchCategory.PLAYLIST:
+            return Option(
+                Text(f"  {' '.join(item.name.split())}"), disabled=not item.uri
+            )
         parts = [item.name]
         if item.byline:
             parts.append(item.byline)
@@ -143,13 +180,11 @@ class Library(Vertical):
             year = dict(item.metadata).get("Released", "")[:4]
             if len(year) == 4 and year.isdigit():
                 parts.append(year)
-        elif category is SearchCategory.PLAYLIST:
-            count = dict(item.metadata).get("Track count")
-            if count is not None:
-                parts.append(f"{count} {'track' if count == '1' else 'tracks'}")
         label = " · ".join(parts)
         if not item.uri:
             label += " [unavailable]"
+        if category in (SearchCategory.TRACK, SearchCategory.RECENT):
+            return TrackOption(Text(f"  {label}"), item.uri, disabled=not item.uri)
         return Option(Text(f"  {label}"), disabled=not item.uri)
 
     def on_option_list_option_highlighted(
@@ -178,19 +213,19 @@ class Library(Vertical):
         result = self._items[category][index]
         if not result.uri:
             return
-        if category is not SearchCategory.TRACK:
+        if category in (SearchCategory.ALBUM, SearchCategory.PLAYLIST):
             self.post_message(OpenLibraryDetail(category, result))
         elif not self._playing:
             self._playing = True
-            self.query_one("#status-track", Static).update("Starting playback…")
-            self.app.run_worker(self._play_track(result.uri))
+            self.query_one(f"#status-{category}", Static).update("Starting playback…")
+            self.app.run_worker(self._play_track(result.uri, category))
 
-    async def _play_track(self, uri: str) -> None:
+    async def _play_track(self, uri: str, category: SearchCategory) -> None:
         try:
             accepted = await self.playback.play_track(uri)
             if self.is_mounted and self.app.screen is self.screen:
                 self.screen.query_one(MiniPlayer).sync()
-                self.query_one("#status-track", Static).update(
+                self.query_one(f"#status-{category}", Static).update(
                     self.playback.message
                     or ("" if accepted else "Playback unavailable.")
                 )

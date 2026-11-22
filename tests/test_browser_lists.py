@@ -1,0 +1,237 @@
+import asyncio
+from time import time
+
+import httpx
+import pytest
+from rich.cells import cell_len
+from textual.widgets import OptionList, Static
+
+from spoti_cli.app import SpotiApp
+from spoti_cli.playback import LivePlayback, PlaybackSnapshot, Track
+from spoti_cli.screens.track_list import PLAYING_STYLE, TrackList
+from spoti_cli.spotify.auth import RECENT_SCOPE, SCOPE, SpotifyAuth, Tokens, TokenStore
+from spoti_cli.spotify.client import SpotifyClient
+from spoti_cli.spotify.errors import SignInRequired, SpotifyError
+from spoti_cli.spotify.search import (
+    ContextTrack,
+    LibraryPage,
+    SearchCategory,
+    SearchResult,
+    TrackPage,
+)
+
+
+async def test_sidebar_truncation_and_scroll_persist_when_changing_focus() -> None:
+    async def saved(category, offset):
+        return LibraryPage(
+            [
+                SearchResult(
+                    f"Playlist {i:02} " + "long title " * 8,
+                    "Hidden owner",
+                    f"spotify:playlist:{i}",
+                )
+                for i in range(20)
+            ],
+            None,
+        )
+
+    app = SpotiApp(LivePlayback(), saved_items=saved)
+    async with app.run_test(size=(80, 23)) as pilot:
+        await pilot.press("f2")
+        await app.workers.wait_for_complete()
+        rows = app.screen.query_one("#list-playlist", OptionList)
+        rows.focus()
+        await pilot.press("end")
+        await pilot.pause()
+        assert rows.highlighted == 19
+        assert rows.virtual_size.height == rows.option_count
+        assert rows.scroll_offset.y > 0
+        y = rows.highlighted - rows.scroll_offset.y
+        visible = rows.render_line(y).text
+        assert visible.startswith("> Playlist 19")
+        assert "…" in visible and "Hidden owner" not in visible
+        position = rows.scroll_offset
+        await pilot.press("f6", "f6")
+        await pilot.pause()
+        assert app.screen.focused is rows
+        assert rows.highlighted == 19
+        assert rows.scroll_offset == position
+
+
+async def test_track_columns_scroll_pagination_and_external_playback() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    offsets = []
+    current = "0"
+
+    async def saved(category, offset):
+        assert category is SearchCategory.PLAYLIST
+        return LibraryPage(
+            [
+                SearchResult(
+                    "A playlist",
+                    "Owner",
+                    "spotify:playlist:abc",
+                    (("Track count", "21"),),
+                )
+            ],
+            None,
+        )
+
+    def entry(i):
+        return ContextTrack(
+            i,
+            SearchResult(f"Song {i} " + "界" * 80, "Test Artist", f"spotify:track:{i}"),
+            83000,
+        )
+
+    async def tracks(uri, offset):
+        offsets.append(offset)
+        if offset == 0:
+            return TrackPage([entry(i) for i in range(20)], 20, 21)
+        started.set()
+        await release.wait()
+        return TrackPage([entry(20)], None, 21)
+
+    async def fetch():
+        return PlaybackSnapshot(
+            Track("Playing", "Test Artist", 83, f"spotify:track:{current}"), 2, True
+        )
+
+    app = SpotiApp(LivePlayback(fetch), context_tracks=tracks, saved_items=saved)
+    async with app.run_test(size=(90, 23)) as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.press("f2")
+        await app.workers.wait_for_complete()
+        app.screen.query_one("#list-playlist", OptionList).focus()
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        rows = app.screen.query_one(TrackList)
+        header = app.screen.query_one("#track-columns", Static)
+        header_region = header.region
+        first = rows.render_line(0)
+        assert first.text.startswith("> Song 0")
+        assert (
+            "…" in first.text and "Test Artist" in first.text and "1:23" in first.text
+        )
+        assert cell_len(first.text) == rows.scrollable_content_region.width
+        labels = header.render_line(0).text
+        assert all(label in labels for label in ("Song", "Artist", "Length"))
+        assert cell_len(first.text.split("Test Artist")[0]) == labels.index("Artist")
+        assert any(
+            segment.style and segment.style.color == PLAYING_STYLE.color
+            for segment in first
+        )
+        rows.scroll_end(animate=False)
+        await asyncio.wait_for(started.wait(), timeout=2)
+        await pilot.press("end")
+        y = rows.scroll_offset.y
+        assert (
+            app.screen.query_one("#detail-status", Static).render().plain
+            == "Loading tracks…"
+        )
+        await pilot.press("down", "down", "m")
+        assert offsets == [0, 20]
+        release.set()
+        await app.workers.wait_for_complete()
+        assert rows.option_count == 21
+        assert rows.highlighted == 19
+        assert rows.scroll_offset.y == y
+        assert header.region.y == header_region.y
+        current = "19"
+        await app.screen._poll_playback().wait()
+        selected = rows.render_line(19 - rows.scroll_offset.y)
+        assert selected.text.startswith("> Song 19")
+        assert any(
+            segment.style and segment.style.color == PLAYING_STYLE.color
+            for segment in selected
+        )
+
+
+async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("token", "refresh", time() + 3600, SCOPE))
+    calls = []
+    played = []
+    track = {
+        "name": "History Song",
+        "uri": "spotify:track:history",
+        "artists": [{"name": "History Artist"}],
+        "album": {"name": "History Album"},
+        "duration_ms": 120000,
+    }
+
+    def respond(request):
+        path = request.url.path
+        calls.append(path)
+        if path == "/v1/me/playlists":
+            return httpx.Response(200, json={"items": [], "next": None})
+        if path == "/v1/me/player/recently-played":
+            assert dict(request.url.params) == {"limit": "30"}
+            duplicate = {"played_at": "2026-11-22T15:00:00Z", "track": track}
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        duplicate,
+                        duplicate,
+                        None,
+                        {"played_at": "2026-11-22T14:00:00Z", "track": track},
+                        {
+                            "track": {
+                                **track,
+                                "name": "Unavailable",
+                                "is_playable": False,
+                            }
+                        },
+                    ]
+                },
+            )
+        if path == "/v1/me/player/play":
+            played.append(request.content)
+            return httpx.Response(204)
+        assert path == "/v1/me/player"
+        return httpx.Response(200, json={"item": track, "is_playing": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        app = SpotiApp(
+            LivePlayback(client.get_playback, send=client.send_command),
+            saved_items=client.get_saved_items,
+        )
+        async with app.run_test() as pilot:
+            await pilot.press("f2")
+            await app.workers.wait_for_complete()
+            app.screen.query_one("#browser-sections", OptionList).focus()
+            await pilot.press("end", "enter")
+            await app.workers.wait_for_complete()
+            rows = app.screen.query_one("#list-recent", OptionList)
+            assert rows.option_count == 3
+            assert rows.get_option_at_index(2).disabled
+            assert (
+                str(rows.get_option_at_index(0).prompt)
+                == "> History Song · History Artist · History Album"
+            )
+            assert any(
+                segment.style and segment.style.color == PLAYING_STYLE.color
+                for segment in rows.render_line(1)
+            )
+            await pilot.press("down", "enter")
+            await app.workers.wait_for_complete()
+            assert rows.highlighted == 1
+    assert played == [b'{"uris":["spotify:track:history"]}']
+    assert calls.count("/v1/me/player/recently-played") == 1
+
+    store.save(
+        Tokens("old", "refresh", time() + 3600, SCOPE.removesuffix(f" {RECENT_SCOPE}"))
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(403))
+    ) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        with pytest.raises(SignInRequired, match="listening history"):
+            await client.get_saved_items(SearchCategory.RECENT, 0)
+        store.save(Tokens("new", "refresh", time() + 3600, SCOPE))
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        with pytest.raises(SpotifyError, match="denied access"):
+            await client.get_saved_items(SearchCategory.RECENT, 0)

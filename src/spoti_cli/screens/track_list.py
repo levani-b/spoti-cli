@@ -1,0 +1,147 @@
+from dataclasses import dataclass
+
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.segment import Segment
+from rich.style import Style
+from rich.text import Text
+from textual.message import Message
+from textual.strip import Strip
+from textual.widgets import OptionList
+from textual.widgets.option_list import Option
+
+from ..spotify.search import ContextTrack
+from .mini_player import format_time
+
+PLAYING_STYLE = Style(color="#82baff")
+
+
+@dataclass(frozen=True)
+class TrackColumns:
+    song: str
+    artist: str
+    length: str
+
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        width = options.max_width
+        length = min(width, 6)
+        available = max(0, width - length - 4)
+        artist = available * 2 // 5
+        song = available - artist
+        line = Text("  ", no_wrap=True, overflow="crop")
+        for value, size in ((self.song, song), (self.artist, artist)):
+            cell = Text(" ".join(value.split()))
+            cell.truncate(size, overflow="ellipsis", pad=True)
+            line.append(cell)
+            line.append(" ")
+        line.append(self.length.rjust(length))
+        line.truncate(width, overflow="crop")
+        yield line
+
+
+class TrackOption(Option):
+    def __init__(
+        self, prompt: Text | TrackColumns, uri: str | None, *, disabled: bool = False
+    ) -> None:
+        super().__init__(prompt, disabled=disabled)
+        self.uri = uri
+
+
+class PlayingRows(OptionList):
+    render_cursor_marker = False
+    _playing_uri: str | None = None
+
+    def show_playing(self, uri: str | None) -> None:
+        if self._playing_uri != uri:
+            self._playing_uri = uri
+            self.refresh()
+
+    def render_line(self, y: int) -> Strip:
+        strip = super().render_line(y)
+        first = next(iter(strip), None)
+        index = first.style.meta.get("option") if first and first.style else None
+        if index is None:
+            return strip
+        option = self.get_option_at_index(index)
+        if (
+            self.render_cursor_marker
+            and index == self.highlighted
+            and not option.disabled
+        ):
+            strip = Strip.join((Strip([Segment(">", first.style)], 1), strip.crop(1)))
+        if (
+            self._playing_uri
+            and isinstance(option, TrackOption)
+            and option.uri == self._playing_uri
+        ):
+            strip = Strip(
+                Segment.apply_style(strip, post_style=PLAYING_STYLE), strip.cell_length
+            )
+        return strip
+
+
+class PagedOptionList(PlayingRows):
+    class NearEnd(Message):
+        def __init__(self, loaded_count: int) -> None:
+            super().__init__()
+            self.loaded_count = loaded_count
+
+    def __init__(self, *, id: str, compact: bool = False) -> None:
+        self._previous_highlight: int | None = None
+        super().__init__(id=id, compact=compact)
+
+    def watch_highlighted(self, highlighted: int | None) -> None:
+        super().watch_highlighted(highlighted)
+        previous, self._previous_highlight = self._previous_highlight, highlighted
+        if (
+            previous is not None
+            and highlighted is not None
+            and highlighted > previous
+            and highlighted >= self.option_count - 3
+        ):
+            self.post_message(self.NearEnd(self.option_count))
+
+    def action_cursor_down(self) -> None:
+        start = self.highlighted + 1 if self.highlighted is not None else 0
+        for index in range(start, self.option_count):
+            if not self.get_option_at_index(index).disabled:
+                self.highlighted = index
+                return
+        if self.option_count:
+            self.post_message(self.NearEnd(self.option_count))
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        if new_value > old_value and new_value >= self.max_scroll_y - 3:
+            self.post_message(self.NearEnd(self.option_count))
+
+
+class TrackList(PagedOptionList):
+    render_cursor_marker = True
+
+    def __init__(self) -> None:
+        super().__init__(id="detail-tracks", compact=True)
+        self.tracks: list[ContextTrack] = []
+
+    def reset(self) -> None:
+        self.tracks.clear()
+        self.clear_options()
+        self.scroll_home(animate=False)
+
+    def append_tracks(self, tracks: list[ContextTrack]) -> None:
+        self.tracks.extend(tracks)
+        self.add_options(
+            TrackOption(
+                TrackColumns(
+                    track.result.name,
+                    track.result.byline or "—",
+                    format_time(track.duration_ms // 1000)
+                    if track.duration_ms is not None
+                    else "—",
+                ),
+                track.result.uri,
+                disabled=not track.result.uri,
+            )
+            for track in tracks
+        )

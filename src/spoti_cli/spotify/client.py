@@ -31,6 +31,7 @@ SEARCH_URL = "https://api.spotify.com/v1/search"
 ALBUMS_URL = "https://api.spotify.com/v1/albums/"
 ARTISTS_URL = "https://api.spotify.com/v1/artists/"
 MY_PLAYLISTS_URL = "https://api.spotify.com/v1/me/playlists"
+RECENT_URL = "https://api.spotify.com/v1/me/player/recently-played"
 SAVED_URLS = {
     SearchCategory.TRACK: "https://api.spotify.com/v1/me/tracks",
     SearchCategory.ALBUM: "https://api.spotify.com/v1/me/albums",
@@ -156,6 +157,8 @@ class SpotifyClient:
     async def get_saved_items(
         self, category: SearchCategory, offset: int
     ) -> LibraryPage:
+        if category is SearchCategory.RECENT:
+            return await self._get_recently_played()
         response = await self._api_request(
             "GET", SAVED_URLS[category], {"limit": 20, "offset": offset}
         )
@@ -168,6 +171,29 @@ class SpotifyClient:
             ],
             next_offset,
         )
+
+    async def _get_recently_played(self) -> LibraryPage:
+        response = await self._api_request("GET", RECENT_URL, {"limit": 30})
+        try:
+            entries = response.json()["items"]
+            if not isinstance(entries, list):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise SpotifyError("Spotify returned invalid listening history.") from None
+        results = []
+        seen = set()
+        for entry in entries[:30]:
+            result = parse_saved_item(SearchCategory.TRACK, entry)
+            if result is None:
+                continue
+            played_at = entry.get("played_at")
+            if isinstance(played_at, str) and result.uri is not None:
+                identity = (played_at, result.uri)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+            results.append(result)
+        return LibraryPage(results, None)
 
     async def get_context_tracks(self, uri: str, offset: int = 0) -> TrackPage:
         prefix, kind, identifier = (uri.split(":") + ["", ""])[:3]
@@ -189,12 +215,14 @@ class SpotifyClient:
         )
         response = await self._api_request("GET", url, {"limit": 20, "offset": offset})
         items, next_offset = self._read_page(response, offset, "track list")
+        total = response.json().get("total")
         return TrackPage(
             [
                 parse_context_track(item, position, playlist)
                 for position, item in enumerate(items, offset)
             ],
             next_offset,
+            total if type(total) is int and total >= 0 else None,
         )
 
     @staticmethod
@@ -259,6 +287,7 @@ class SpotifyClient:
             read_playlist=read_playlist,
             read_library=read_library,
             list_playlists=list_playlists,
+            read_recent=url == RECENT_URL,
         )
         response = await self._request(method, url, token, params, body)
         if response.status_code == 401:
@@ -268,6 +297,7 @@ class SpotifyClient:
                 read_playlist=read_playlist,
                 read_library=read_library,
                 list_playlists=list_playlists,
+                read_recent=url == RECENT_URL,
             )
             response = await self._request(method, url, token, params, body)
         if response.is_success:
@@ -332,6 +362,19 @@ class SpotifyClient:
             raise SpotifyError(
                 "Spotify only provides tracks for playlists you own or collaborate on."
             )
+        if url == RECENT_URL:
+            if response.status_code == 403:
+                if (
+                    "insufficient_scope"
+                    in response.headers.get("WWW-Authenticate", "").lower()
+                ):
+                    raise SignInRequired(
+                        "Spotify needs permission to read your listening history."
+                    )
+                raise SpotifyError("Spotify denied access to listening history.")
+            raise SpotifyError(
+                f"Spotify could not load listening history ({response.status_code})."
+            )
         if list_playlists or read_library:
             resource = "your playlists" if list_playlists else "your saved library"
             if response.status_code == 403:
@@ -391,6 +434,10 @@ class SpotifyClient:
             if method != "GET":
                 raise PlaybackUncertain(
                     "Could not confirm the Spotify command. Playback will refresh."
+                ) from None
+            if url == RECENT_URL:
+                raise SpotifyError(
+                    "Cannot reach Spotify. Press m to retry loading listening history."
                 ) from None
             if url in SAVED_URLS.values():
                 raise SpotifyError(

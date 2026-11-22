@@ -8,13 +8,8 @@ from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
 from .library import SavedItems
+from .mini_player import format_time
 from .search import CatalogSearch
-
-
-def format_time(seconds: int) -> str:
-    minutes, seconds = divmod(seconds, 60)
-    return f"{minutes}:{seconds:02}"
-
 
 PLAYBACK_BINDINGS = [
     Binding("p", "toggle_playback", "Play/Pause"),

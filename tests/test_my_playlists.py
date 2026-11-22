@@ -101,9 +101,7 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
             library = app.screen
             assert isinstance(library, Browser)
             rows = library.query_one("#list-playlist", OptionList)
-            assert (
-                str(rows.get_option_at_index(0).prompt) == "> Owned Mix · Me · 1 track"
-            )
+            assert str(rows.get_option_at_index(0).prompt) == "> Owned Mix"
             await pilot.press("m")
             await app.workers.wait_for_complete()
             await pilot.press("enter")
@@ -113,7 +111,7 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
             await app.workers.wait_for_complete()
             await pilot.press("escape", "down")
             assert app.screen is library
-            assert str(rows.get_option_at_index(1).prompt) == "> Followed Mix · DJ"
+            assert str(rows.get_option_at_index(1).prompt) == "> Followed Mix"
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert "own or collaborate" in str(
@@ -149,7 +147,7 @@ async def test_playlist_list_permission_failure_and_retry(tmp_path) -> None:
             "old",
             "refresh",
             time() + 3600,
-            SCOPE.removesuffix(f" {COLLABORATIVE_SCOPE}"),
+            " ".join(scope for scope in SCOPE.split() if scope != COLLABORATIVE_SCOPE),
         )
     )
     playlist_calls = 0

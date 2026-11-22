@@ -25,8 +25,9 @@ READ_SCOPE = "user-read-playback-state"
 MODIFY_SCOPE = "user-modify-playback-state"
 PLAYLIST_SCOPE = "playlist-read-private"
 COLLABORATIVE_SCOPE = "playlist-read-collaborative"
+RECENT_SCOPE = "user-read-recently-played"
 LIBRARY_SCOPE = "user-library-read"
-SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE} {PLAYLIST_SCOPE} {LIBRARY_SCOPE} {COLLABORATIVE_SCOPE}"
+SCOPE = f"{READ_SCOPE} {MODIFY_SCOPE} {PLAYLIST_SCOPE} {LIBRARY_SCOPE} {COLLABORATIVE_SCOPE} {RECENT_SCOPE}"
 
 
 @dataclass(frozen=True)
@@ -224,11 +225,16 @@ class SpotifyAuth:
         read_playlist: bool = False,
         read_library: bool = False,
         list_playlists: bool = False,
+        read_recent: bool = False,
     ) -> str:
         async with self._lock:
             tokens = self._tokens or self.store.load()
             if tokens is None:
                 raise SignInRequired("Connect your Spotify account.")
+            if read_recent and RECENT_SCOPE not in tokens.scope.split():
+                raise SignInRequired(
+                    "Spotify needs permission to read your listening history."
+                )
             if list_playlists and not {PLAYLIST_SCOPE, COLLABORATIVE_SCOPE}.issubset(
                 tokens.scope.split()
             ):
@@ -253,6 +259,10 @@ class SpotifyAuth:
                 tokens.refresh_token,
                 tokens.scope,
             )
+            if read_recent and RECENT_SCOPE not in tokens.scope.split():
+                raise SignInRequired(
+                    "Spotify needs permission to read your listening history."
+                )
             if modify and MODIFY_SCOPE not in tokens.scope.split():
                 raise SignInRequired("Press r to authorize playback controls.")
             if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():

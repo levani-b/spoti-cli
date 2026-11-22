@@ -11,9 +11,10 @@ from textual.widgets.option_list import Option
 from ..playback import LivePlayback, PlaybackCommand
 from ..spotify.search import SearchCategory
 from .library import Library, OpenLibraryDetail, SavedItems
-from .mini_player import MiniPlayer
-from .now_playing import PLAYBACK_BINDINGS, format_time
+from .mini_player import MiniPlayer, format_time
+from .now_playing import PLAYBACK_BINDINGS
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
+from .track_list import PlayingRows
 
 
 class Browser(Screen[None]):
@@ -52,6 +53,7 @@ class Browser(Screen[None]):
         self._sidebar_focus = "search-query"
         self._query_timer: Timer | None = None
         self._progress: tuple[int, int] | None = None
+        self._playing_uri: str | None = None
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="browser-body"):
@@ -59,8 +61,9 @@ class Browser(Screen[None]):
                 yield Input(placeholder="Search Spotify", id="search-query")
                 yield Static("Library", classes="browser-heading")
                 yield OptionList(
-                    Option("  Saved Tracks", id="track"),
+                    Option("  Liked Songs", id="track"),
                     Option("  Saved Albums", id="album"),
+                    Option("  Recently Played", id="recent"),
                     id="browser-sections",
                 )
                 yield Static("Playlists", classes="browser-heading")
@@ -202,7 +205,9 @@ class Browser(Screen[None]):
         if self._mode == "search":
             self._cancel_query()
             self.search.action_category(CATEGORIES[index].value)
-        elif self._mode == "library" and index < 3:
+        elif self._mode == "library" and index == 3:
+            self._show_library(SearchCategory.RECENT)
+        elif self._mode == "library":
             self._show_library(
                 (SearchCategory.TRACK, SearchCategory.ALBUM, SearchCategory.PLAYLIST)[
                     index
@@ -213,9 +218,9 @@ class Browser(Screen[None]):
         if self.focused is self.library.playlist_rows:
             self.library.action_more(SearchCategory.PLAYLIST)
         elif self._mode == "library":
-            self.library.action_more()
+            self.library.more_or_retry()
         elif self.search.has_class("show-detail"):
-            self.search.action_more_tracks()
+            self.search.more_or_retry()
 
     def action_back(self) -> None:
         if self._cancel_query():
@@ -311,6 +316,11 @@ class Browser(Screen[None]):
         self.query_one(MiniPlayer).sync()
         position = int(self.playback.position)
         track = self.playback.track
+        uri = track.uri if track else None
+        if uri != self._playing_uri:
+            self._playing_uri = uri
+            for rows in self.query(PlayingRows):
+                rows.show_playing(uri)
         duration = int(track.duration) if track else 0
         if (position, duration) != self._progress:
             self._progress = (position, duration)

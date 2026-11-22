@@ -11,7 +11,6 @@ from textual.widgets.option_list import Option
 from ..playback import ContextPlayback, LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
 from ..spotify.search import (
-    ContextTrack,
     ReleaseGroup,
     ReleasePage,
     SearchCategory,
@@ -19,11 +18,23 @@ from ..spotify.search import (
     TrackPage,
 )
 from .mini_player import MiniPlayer
+from .track_list import (
+    PagedOptionList,
+    PlayingRows,
+    TrackColumns,
+    TrackList,
+    TrackOption,
+)
 
 CatalogSearch = Callable[[str, SearchCategory], Awaitable[list[SearchResult]]]
 ContextTracks = Callable[[str, int], Awaitable[TrackPage]]
 ArtistReleases = Callable[[str, ReleaseGroup, int], Awaitable[ReleasePage]]
-CATEGORIES = tuple(SearchCategory)
+CATEGORIES = (
+    SearchCategory.TRACK,
+    SearchCategory.ARTIST,
+    SearchCategory.ALBUM,
+    SearchCategory.PLAYLIST,
+)
 
 
 class Search(Vertical):
@@ -55,9 +66,11 @@ class Search(Vertical):
         self._playing = False
         self._detail_id = 0
         self._context_uri: str | None = None
-        self._detail_tracks: list[ContextTrack] = []
         self._next_offset: int | None = None
         self._loading_tracks = False
+        self._track_page_failed = False
+        self._detail_result: SearchResult | None = None
+        self._detail_category: SearchCategory | None = None
         self._artist: SearchResult | None = None
         self._release_group = ReleaseGroup.ALBUM
         self._releases: list[SearchResult] = []
@@ -77,7 +90,7 @@ class Search(Vertical):
             yield Static(
                 "Enter a track name to search.", id="search-status", markup=False
             )
-            yield OptionList(id="search-results")
+            yield PlayingRows(id="search-results")
             yield Static(
                 "[Tab] Focus  [1–4] Category  [↑/↓] Select  [Enter] Open  [Esc] Back",
                 id="search-shortcuts",
@@ -87,7 +100,10 @@ class Search(Vertical):
                 with VerticalScroll(id="detail-info"):
                     yield Static(id="detail-metadata", markup=False)
                 yield Static(id="detail-status", markup=False)
-                yield OptionList(id="detail-tracks")
+                yield Static(
+                    TrackColumns("Song", "Artist", "Length"), id="track-columns"
+                )
+                yield TrackList()
                 yield Static(id="release-groups")
                 yield Static(id="release-status", markup=False)
                 yield OptionList(id="artist-releases")
@@ -101,7 +117,7 @@ class Search(Vertical):
                 self._context_uri and self._context_uri.startswith("spotify:playlist:")
             )
         if action == "more_tracks":
-            return self.has_class("browse-tracks") or self.has_class("browse-artist")
+            return self.has_class("browse-artist") or self._track_page_failed
         if action == "release_group":
             return self.has_class("browse-artist")
         return True
@@ -199,7 +215,12 @@ class Search(Vertical):
 
         self._results = matches
         results = self.query_one("#search-results", OptionList)
-        results.add_options(Option(self._result_prompt(result)) for result in matches)
+        results.add_options(
+            TrackOption(self._result_prompt(result), result.uri)
+            if category is SearchCategory.TRACK
+            else Option(self._result_prompt(result))
+            for result in matches
+        )
         if matches:
             status.update("")
             results.highlighted = 0
@@ -217,6 +238,8 @@ class Search(Vertical):
         self, event: OptionList.OptionHighlighted
     ) -> None:
         results = event.option_list
+        if isinstance(results, TrackList):
+            return
         highlighted = results.highlighted
         previous = self._marked_results.get(results.id)
         if highlighted is None or highlighted == previous:
@@ -242,8 +265,9 @@ class Search(Vertical):
                 self.workers.cancel_group(self, "artist-releases")
             return
         if event.option_list.id == "detail-tracks":
-            if event.option_index < len(self._detail_tracks) and self._context_uri:
-                track = self._detail_tracks[event.option_index]
+            tracks = self.query_one(TrackList).tracks
+            if event.option_index < len(tracks) and self._context_uri:
+                track = tracks[event.option_index]
                 if track.result.uri and not self._playing:
                     target = ContextPlayback(
                         self._context_uri, track.position, track.result.uri
@@ -273,11 +297,12 @@ class Search(Vertical):
         self.add_class("browse-tracks")
         self._detail_id += 1
         self._context_uri = result.uri
-        self._detail_tracks = []
+        self._detail_result = result
+        self._detail_category = category
         self._next_offset = 0
-        self._marked_results.pop("detail-tracks", None)
-        self.query_one("#detail-tracks", OptionList).clear_options()
-        shortcuts = "[↑/↓] Select  [Enter] Play  [m] More/Retry  [Esc] Back"
+        self._track_page_failed = False
+        self.query_one(TrackList).reset()
+        shortcuts = "[↑/↓] Select  [Enter] Play  [Esc] Back"
         if category is SearchCategory.PLAYLIST and result.uri:
             shortcuts += "\n[P] Play playlist"
         self.query_one("#detail-shortcuts", Static).update(shortcuts)
@@ -294,11 +319,38 @@ class Search(Vertical):
             "",
             *(metadata or ["No additional metadata available."]),
         ]
-        self.query_one("#detail-metadata", Static).update("\n".join(lines))
+        if category in (SearchCategory.ALBUM, SearchCategory.PLAYLIST):
+            self._update_track_header(result, category)
+        else:
+            self.query_one("#detail-metadata", Static).update("\n".join(lines))
         self.add_class("show-detail")
         detail = self.query_one("#detail-info", VerticalScroll)
         detail.scroll_home(animate=False)
         detail.focus()
+
+    def _update_track_header(
+        self, result: SearchResult, category: SearchCategory, total: int | None = None
+    ) -> None:
+        metadata = dict(result.metadata)
+        owner_key = "Artist" if category is SearchCategory.ALBUM else "Owner"
+        byline = metadata.get(owner_key) or result.byline
+        lines = [result.name]
+        if byline:
+            lines.append(f"{owner_key}: {byline}")
+        parts = []
+        year = metadata.get("Released", "")[:4]
+        if category is SearchCategory.ALBUM and len(year) == 4 and year.isdigit():
+            parts.append(f"Year: {year}")
+        count = str(total) if total is not None else metadata.get("Track count")
+        if count is not None:
+            parts.append(f"Track count: {count}")
+        if parts:
+            lines.append("  ·  ".join(parts))
+        if description := metadata.get("Description"):
+            lines.append(description)
+        if len(lines) == 1:
+            lines.append("No additional metadata available.")
+        self.query_one("#detail-metadata", Static).update("\n".join(lines))
 
     def _show_artist(self, artist: SearchResult) -> None:
         self._show_metadata(artist, SearchCategory.ARTIST)
@@ -410,7 +462,21 @@ class Search(Vertical):
         ):
             return
         self._loading_tracks = True
+        self._track_page_failed = False
         self._load_tracks(self._context_uri, self._next_offset, self._detail_id)
+
+    def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
+        if (
+            self.display
+            and self.has_class("browse-tracks")
+            and not self._track_page_failed
+            and event.loaded_count == self.query_one(TrackList).option_count
+        ):
+            self.action_more_tracks()
+
+    def more_or_retry(self) -> None:
+        if self.has_class("browse-artist") or self._track_page_failed:
+            self.action_more_tracks()
 
     @work(exclusive=True, group="context-tracks")
     async def _load_tracks(self, uri: str, offset: int, detail_id: int) -> None:
@@ -420,11 +486,12 @@ class Search(Vertical):
             page = await self.context_tracks(uri, offset)
         except SpotifyError as error:
             if detail_id == self._detail_id:
+                self._track_page_failed = True
                 message = str(error)
                 if isinstance(error, SignInRequired):
                     self.playback.needs_sign_in = True
                     message += " Return to Now Playing and press r to authorize."
-                status.update(message)
+                status.update(f"{message} [m] Retry")
             return
         finally:
             if detail_id == self._detail_id:
@@ -432,33 +499,33 @@ class Search(Vertical):
         if detail_id != self._detail_id:
             return
         self._next_offset = page.next_offset
-        self._detail_tracks.extend(page.tracks)
-        rows = self.query_one("#detail-tracks", OptionList)
-        rows.add_options(
-            Option(self._result_prompt(track.result), disabled=not track.result.uri)
-            for track in page.tracks
-        )
-        if not self._detail_tracks:
+        rows = self.query_one(TrackList)
+        rows.append_tracks(page.tracks)
+        if page.total is not None and self._detail_result and self._detail_category:
+            self._update_track_header(
+                self._detail_result, self._detail_category, page.total
+            )
+        if not rows.tracks:
             status.update("No tracks found.")
-        elif not any(track.result.uri for track in self._detail_tracks):
+        elif not any(track.result.uri for track in rows.tracks):
             status.update("No playable tracks on the loaded pages.")
         else:
-            status.update(
-                "More tracks available. Press m to load."
-                if page.next_offset is not None
-                else ""
-            )
+            status.update("")
             if (
                 rows.highlighted is None
                 or rows.get_option_at_index(rows.highlighted).disabled
             ):
                 rows.highlighted = next(
-                    index
-                    for index, track in enumerate(self._detail_tracks)
-                    if track.result.uri
+                    index for index, track in enumerate(rows.tracks) if track.result.uri
                 )
-            if self.display and (offset == 0 or self.screen.focused is not rows):
+            if (
+                self.display
+                and offset == 0
+                and self.screen.focused is self.query_one("#detail-info")
+            ):
                 rows.focus()
+        if not page.tracks and page.next_offset is not None:
+            self.action_more_tracks()
 
     def action_play_playlist(self) -> None:
         if self._context_uri and self._context_uri.startswith("spotify:playlist:"):

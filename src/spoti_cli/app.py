@@ -28,7 +28,7 @@ class SpotiApp(App[None]):
         artist_releases: ArtistReleases | None = None,
         saved_items: SavedItems | None = None,
     ) -> None:
-        super().__init__()
+        super().__init__(ansi_color=True)
         self.playback = playback if playback is not None else FakePlayback()
         self.search_catalog = search_catalog
         self.context_tracks = context_tracks

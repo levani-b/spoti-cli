@@ -107,7 +107,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
                 == "> First · Artist · Example Album"
             )
             assert rows.get_option_at_index(1).disabled
-            await pilot.press("m")
+            await pilot.press("down")
             await app.workers.wait_for_complete()
             await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
