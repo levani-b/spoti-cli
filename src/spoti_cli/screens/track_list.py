@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.segment import Segment
@@ -134,6 +134,22 @@ class TrackList(PagedOptionList):
         self.tracks.clear()
         self.clear_options()
         self.scroll_home(animate=False)
+
+    def remove_track(self, index: int) -> None:
+        scroll_y = self.scroll_y
+        self.tracks.pop(index)
+        for position in range(index, len(self.tracks)):
+            track = self.tracks[position]
+            self.tracks[position] = replace(track, position=track.position - 1)
+        self.remove_option_at_index(index)
+        self.highlighted = min(
+            (i for i, option in enumerate(self.options) if not option.disabled),
+            key=lambda i: (abs(i - index + (i >= index)), i < index),
+            default=None,
+        )
+        if self.highlighted is not None:
+            scroll_y = min(scroll_y, self.highlighted)
+        self.scroll_to(y=scroll_y, animate=False, immediate=True)
 
     def append_tracks(self, tracks: list[ContextTrack]) -> None:
         self.tracks.extend(tracks)

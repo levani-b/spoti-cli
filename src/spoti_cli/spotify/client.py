@@ -278,6 +278,110 @@ class SpotifyClient:
             raise PlaylistAccessDenied("This Spotify playlist is unavailable.")
         await self._api_request("POST", url, body={"uris": [track_uri]})
 
+    async def playlist_removal_snapshot(self, uri: str) -> str:
+        url = self._playlist_items_url(uri)
+        if url is None:
+            raise PlaylistAccessDenied("This Spotify playlist is unavailable.")
+        owner_id = await self.get_playlist_owner_id()
+        metadata = await self._playlist_removal_metadata(url)
+        owner = metadata.get("owner")
+        if not (isinstance(owner, dict) and owner.get("id") == owner_id):
+            if metadata.get("collaborative") is not True:
+                raise PlaylistAccessDenied(
+                    "You can only remove tracks from playlists you can edit."
+                )
+            await self._api_request("GET", url, {"limit": 1})
+        return metadata["snapshot_id"]
+
+    async def _playlist_removal_metadata(self, url: str) -> dict:
+        response = await self._api_request(
+            "GET",
+            url.removesuffix("/items"),
+            {"fields": "owner(id),collaborative,snapshot_id"},
+        )
+        try:
+            metadata = response.json()
+            snapshot = metadata["snapshot_id"]
+            if not isinstance(snapshot, str) or not snapshot:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise SpotifyError("Spotify did not provide a playlist snapshot.") from None
+        return metadata
+
+    async def remove_playlist_entry(
+        self, uri: str, track_uri: str, position: int, snapshot: str
+    ) -> int:
+        url = self._playlist_items_url(uri)
+        if url is None:
+            raise PlaylistAccessDenied("This Spotify playlist is unavailable.")
+        track_id = track_uri.removeprefix("spotify:track:")
+        if not track_uri.startswith("spotify:track:") or not (
+            track_id.isascii() and track_id.isalnum()
+        ):
+            raise SpotifyError("This track is unavailable for removal.")
+        changed = "The playlist changed. Reopen it and select the track again."
+        if (await self._playlist_removal_metadata(url))["snapshot_id"] != snapshot:
+            raise SpotifyError(changed)
+
+        offset = 0
+        selected = False
+        matches = 0
+        while True:
+            response = await self._api_request(
+                "GET",
+                url,
+                {
+                    "limit": 50,
+                    "offset": offset,
+                    "fields": "items(item(uri,linked_from(uri,id))),total,next",
+                    "additional_types": "track,episode",
+                },
+            )
+            items, next_offset = self._read_page(response, offset, "playlist items")
+            for index, entry in enumerate(items, offset):
+                item = (
+                    entry.get("item", entry.get("track"))
+                    if isinstance(entry, dict)
+                    else None
+                )
+                if not isinstance(item, dict) or not isinstance(item.get("uri"), str):
+                    raise SpotifyError("Spotify could not verify every playlist entry.")
+                original = item.get("linked_from")
+                original_uri = (
+                    original.get("uri") if isinstance(original, dict) else None
+                )
+                if isinstance(original, dict) and not original_uri:
+                    if isinstance(original.get("id"), str):
+                        original_uri = f"spotify:track:{original['id']}"
+                    else:
+                        raise SpotifyError(
+                            "Spotify could not verify every playlist entry."
+                        )
+                if track_uri in (item.get("uri"), original_uri):
+                    matches += 1
+                    selected |= index == position and original_uri in (None, track_uri)
+                    if matches > 1:
+                        raise SpotifyError(
+                            "Spotify cannot safely remove just one copy of this duplicate track."
+                        )
+            total = offset + len(items)
+            if next_offset is None:
+                if response.json().get("total") != total:
+                    raise SpotifyError(changed)
+                break
+            if next_offset != total or not items:
+                raise SpotifyError(changed)
+            offset = next_offset
+        if (
+            not selected
+            or (await self._playlist_removal_metadata(url))["snapshot_id"] != snapshot
+        ):
+            raise SpotifyError(changed)
+        await self._api_request(
+            "DELETE", url, body={"items": [{"uri": track_uri}], "snapshot_id": snapshot}
+        )
+        return total - 1
+
     async def _get_recently_played(self) -> LibraryPage:
         response = await self._api_request("GET", RECENT_URL, {"limit": RECENT_LIMIT})
         try:
@@ -467,7 +571,7 @@ class SpotifyClient:
     ) -> httpx.Response:
         if (remaining := self._retry_at - monotonic()) > 0:
             raise RateLimited(remaining, self._rate_limit_message)
-        playlist_write = method == "POST" and url.startswith(PLAYLISTS_URL)
+        playlist_write = method in ("POST", "DELETE") and url.startswith(PLAYLISTS_URL)
         modify = method != "GET" and not playlist_write
         read_playlist = method == "GET" and url.startswith(PLAYLISTS_URL)
         list_playlists = url == MY_PLAYLISTS_URL
@@ -524,6 +628,18 @@ class SpotifyClient:
             if response.status_code in (403, 404):
                 raise PlaylistAccessDenied(
                     "Spotify denied editing this playlist or it is unavailable."
+                )
+            if method == "DELETE":
+                if response.status_code >= 500:
+                    raise PlaylistWriteUncertain(
+                        "Spotify could not confirm the removal. Check the playlist before trying again."
+                    )
+                if response.status_code in (400, 409, 412):
+                    raise SpotifyError(
+                        "Spotify rejected the removal. Reopen the playlist and try again."
+                    )
+                raise SpotifyError(
+                    f"Spotify could not remove this track ({response.status_code})."
                 )
             if response.status_code >= 500:
                 raise PlaylistWriteUncertain(
@@ -667,6 +783,10 @@ class SpotifyClient:
             if url == PROFILE_URL:
                 raise SpotifyError(
                     "Cannot reach Spotify to identify the signed-in user."
+                ) from None
+            if method == "DELETE" and url.startswith(PLAYLISTS_URL):
+                raise PlaylistWriteUncertain(
+                    "Spotify could not confirm the removal. Check the playlist before trying again."
                 ) from None
             if method == "POST" and url.startswith(PLAYLISTS_URL):
                 raise PlaylistWriteUncertain(

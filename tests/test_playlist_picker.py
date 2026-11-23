@@ -10,6 +10,8 @@ from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback
 from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.playlist_picker import PlaylistPicker
+from spoti_cli.screens.remove_track import RemoveTrack
+from spoti_cli.screens.track_list import TrackList
 from spoti_cli.spotify.auth import (
     PLAYLIST_EDIT_SCOPES,
     SCOPE,
@@ -18,6 +20,7 @@ from spoti_cli.spotify.auth import (
     TokenStore,
 )
 from spoti_cli.spotify.client import SpotifyClient
+from spoti_cli.spotify.errors import PlaylistAccessDenied, SpotifyError
 from spoti_cli.spotify.search import (
     ContextTrack,
     LibraryPage,
@@ -292,3 +295,229 @@ async def test_picker_missing_edit_permission_prompts_reauthorization(
                 app.screen.query_one("#playlist-picker-status", Static).render()
             )
             assert app.playback.needs_sign_in
+
+
+def removal_api(request, *, snapshot="original", items=("abc", "other")):
+    if request.url.path == "/v1/me":
+        return httpx.Response(200, json={"id": "me"})
+    if request.url.path == "/v1/playlists/owned":
+        return httpx.Response(
+            200, json={"snapshot_id": snapshot, "owner": {"id": "me"}}
+        )
+    assert request.url.path == "/v1/playlists/owned/items"
+    return httpx.Response(
+        200,
+        json={
+            "items": [{"item": {"uri": f"spotify:track:{item}"}} for item in items],
+            "total": len(items),
+            "next": None,
+        },
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario", ["success", "cancel", "duplicate", "changed", "forbidden", "timeout"]
+)
+async def test_remove_playlist_track(make_client, scenario):
+    writes = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+    snapshot = "original"
+
+    async def handler(request):
+        if request.method == "DELETE":
+            writes.append(json.loads(request.content))
+            started.set()
+            await release.wait()
+            if scenario == "timeout":
+                raise httpx.ReadTimeout("Timed out", request=request)
+            return httpx.Response(403 if scenario == "forbidden" else 200)
+        return removal_api(
+            request,
+            snapshot=snapshot,
+            items=("abc", "abc") if scenario == "duplicate" else ("abc", "other"),
+        )
+
+    async def tracks(uri, offset):
+        other = (
+            TRACK
+            if scenario == "duplicate"
+            else SearchResult("Other", "Artist", "spotify:track:other")
+        )
+        return TrackPage(
+            [ContextTrack(0, TRACK, 1000), ContextTrack(1, other, 1000)], None, 2
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = browser_app(make_client(http), tracks)
+        async with app.run_test() as pilot:
+            browser = await select_source(app, pilot, "playlist")
+            rows = browser.query_one("#detail-tracks", TrackList)
+            await pilot.press("d", "d")
+            await app.workers.wait_for_complete()
+            assert isinstance(app.screen, RemoveTrack)
+            if scenario == "cancel":
+                await pilot.press("escape")
+            else:
+                if scenario == "changed":
+                    snapshot = "changed"
+                await pilot.press("enter")
+                if scenario in ("success", "forbidden", "timeout"):
+                    await asyncio.wait_for(started.wait(), timeout=2)
+                    await pilot.press("enter", "enter", "escape")
+                    assert isinstance(app.screen, RemoveTrack)
+                    assert writes == [
+                        {"items": [{"uri": TRACK.uri}], "snapshot_id": "original"}
+                    ]
+                release.set()
+                await app.workers.wait_for_complete()
+                if scenario != "success":
+                    assert isinstance(app.screen, RemoveTrack)
+                    status = str(
+                        app.screen.query_one("#remove-status", Static).render()
+                    )
+                    assert {
+                        "duplicate": "duplicate track",
+                        "changed": "playlist changed",
+                        "forbidden": "denied editing",
+                        "timeout": "could not confirm",
+                    }[scenario] in status
+                    await pilot.press("escape")
+            await pilot.pause()
+            assert app.screen is browser
+            assert browser.focused is rows
+            assert rows.highlighted == 0
+            assert rows.scroll_y == 0
+            assert rows.tracks[0].position == 0
+            assert len(rows.tracks) == (1 if scenario == "success" else 2)
+            if scenario in ("cancel", "duplicate", "changed"):
+                assert writes == []
+
+
+@pytest.mark.asyncio
+async def test_removal_preserves_nonzero_scroll(make_client):
+    identifiers = tuple(f"id{i}" for i in range(40))
+
+    async def handler(request):
+        if request.method == "DELETE":
+            assert json.loads(request.content)["items"] == [
+                {"uri": "spotify:track:id24"}
+            ]
+            return httpx.Response(200, json={"snapshot_id": "new"})
+        return removal_api(request, items=identifiers)
+
+    async def tracks(uri, offset):
+        return TrackPage(
+            [
+                ContextTrack(
+                    i,
+                    SearchResult(f"Song {i}", "Artist", f"spotify:track:{track_id}"),
+                    1000,
+                )
+                for i, track_id in enumerate(identifiers)
+            ],
+            None,
+            len(identifiers),
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = browser_app(make_client(http), tracks)
+        async with app.run_test(size=(100, 30)) as pilot:
+            browser = await select_source(app, pilot, "playlist")
+            rows = browser.query_one("#detail-tracks", TrackList)
+            rows.highlighted = 24
+            await pilot.pause()
+            scroll = rows.scroll_y
+            assert scroll > 0
+            await pilot.press("d")
+            await app.workers.wait_for_complete()
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.screen is browser
+            assert rows.scroll_y == scroll
+            assert rows.highlighted == 24
+            assert rows.tracks[24].result.name == "Song 25"
+            assert rows.tracks[24].position == 24
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("duplicate", [False, True])
+async def test_removal_checks_later_pages(make_client, duplicate):
+    offsets = []
+    writes = []
+
+    def handler(request):
+        if request.method == "DELETE":
+            writes.append(json.loads(request.content))
+            return httpx.Response(200, json={"snapshot_id": "new"})
+        if request.url.path.endswith("/items"):
+            offset = int(request.url.params["offset"])
+            offsets.append(offset)
+            if offset == 0:
+                return httpx.Response(
+                    200,
+                    json={
+                        "items": [{"item": {"uri": TRACK.uri}}],
+                        "next": "https://api.spotify.com/v1/playlists/owned/items?offset=1",
+                        "total": 2,
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "item": {
+                                "uri": TRACK.uri if duplicate else "spotify:track:other"
+                            }
+                        }
+                    ],
+                    "next": None,
+                    "total": 2,
+                },
+            )
+        return removal_api(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = make_client(http)
+        if duplicate:
+            with pytest.raises(SpotifyError, match="duplicate track"):
+                await client.remove_playlist_entry(
+                    PLAYLIST.uri, TRACK.uri, 0, "original"
+                )
+        else:
+            assert (
+                await client.remove_playlist_entry(
+                    PLAYLIST.uri, TRACK.uri, 0, "original"
+                )
+                == 1
+            )
+    assert offsets == [0, 1]
+    assert len(writes) == (0 if duplicate else 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("collaborator", [False, True])
+async def test_playlist_removal_checks_edit_access(make_client, collaborator):
+    def handler(request):
+        assert request.method == "GET"
+        if request.url.path == "/v1/playlists/owned":
+            return httpx.Response(
+                200,
+                json={
+                    "owner": {"id": "other"},
+                    "collaborative": collaborator,
+                    "snapshot_id": "original",
+                },
+            )
+        return removal_api(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = make_client(http)
+        if collaborator:
+            assert await client.playlist_removal_snapshot(PLAYLIST.uri) == "original"
+        else:
+            with pytest.raises(PlaylistAccessDenied, match="playlists you can edit"):
+                await client.playlist_removal_snapshot(PLAYLIST.uri)

@@ -306,7 +306,7 @@ class Search(Vertical):
         self.query_one(TrackList).reset()
         shortcuts = "[↑/↓] Select  [Enter] Play  [Esc] Back"
         if category is SearchCategory.PLAYLIST and result.uri:
-            shortcuts += "\n[P] Play playlist"
+            shortcuts += "\n[P] Play playlist  [d] Remove (editable playlists)"
         self.query_one("#detail-shortcuts", Static).update(shortcuts)
         if self.context_tracks is None or result.uri is None:
             self.query_one("#detail-status", Static).update("Track list unavailable.")
@@ -470,6 +470,7 @@ class Search(Vertical):
     def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
         if (
             self.display
+            and self.app.screen_stack[-1:] == [self.screen]
             and self.has_class("browse-tracks")
             and not self._track_page_failed
             and event.loaded_count == self.query_one(TrackList).option_count
@@ -478,6 +479,32 @@ class Search(Vertical):
 
     def more_or_retry(self) -> None:
         if self.has_class("browse-artist") or self._track_page_failed:
+            self.action_more_tracks()
+
+    def selected_playlist(self) -> tuple[int, SearchResult] | None:
+        if (
+            self.display
+            and self.has_class("browse-tracks")
+            and self._detail_category is SearchCategory.PLAYLIST
+            and self._detail_result
+            and not self._loading_tracks
+        ):
+            return self._detail_id, self._detail_result
+        return None
+
+    def playlist_track_removed(self, detail_id: int, index: int, total: int) -> None:
+        if detail_id != self._detail_id:
+            return
+        rows = self.query_one(TrackList)
+        rows.remove_track(index)
+        if self._next_offset is not None:
+            self._next_offset -= 1
+            if self._next_offset >= total:
+                self._next_offset = None
+        self._update_track_header(self._detail_result, SearchCategory.PLAYLIST, total)
+        if not rows.tracks and self._next_offset is None:
+            self.query_one("#detail-status", Static).update("No tracks found.")
+        elif not any(track.result.uri for track in rows.tracks):
             self.action_more_tracks()
 
     def refresh_open_playlist(self, uri: str) -> None:
@@ -557,7 +584,7 @@ class Search(Vertical):
     async def _play_context(self, target: ContextPlayback, detail_id: int) -> None:
         try:
             accepted = await self.playback.play_track(target)
-            if self.is_mounted and self.app.screen is self.screen:
+            if self.is_mounted and self.app.screen_stack[-1:] == [self.screen]:
                 self._show_playback()
                 if detail_id == self._detail_id:
                     self.query_one("#detail-status", Static).update(
@@ -570,7 +597,7 @@ class Search(Vertical):
     async def _play_track(self, uri: str, search_id: int) -> None:
         try:
             accepted = await self.playback.play_track(uri)
-            if self.is_mounted and self.app.screen is self.screen:
+            if self.is_mounted and self.app.screen_stack[-1:] == [self.screen]:
                 self._show_playback()
                 if search_id == self._search_id:
                     self.query_one("#search-status", Static).update(

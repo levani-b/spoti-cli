@@ -9,13 +9,15 @@ from textual.widgets import Input, OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
 from ..playback import LivePlayback, PlaybackCommand
+from ..spotify.errors import SignInRequired, SpotifyError
 from ..spotify.search import SearchCategory
 from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
 from .mini_player import MiniPlayer, format_time
 from .now_playing import PLAYBACK_BINDINGS
 from .playlist_picker import PlaylistPicker
+from .remove_track import RemoveTrack
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
-from .track_list import PlayingRows, TrackOption
+from .track_list import PlayingRows, TrackList, TrackOption
 
 
 class Browser(Screen[None]):
@@ -29,6 +31,7 @@ class Browser(Screen[None]):
         Binding("r", "connect", "Connect/Retry"),
         Binding("m", "more", "More / Retry"),
         Binding("a", "add_to_playlist", "Add to playlist"),
+        Binding("d", "remove_from_playlist", "Remove from playlist"),
         *(
             Binding(
                 str(index), f"category({index - 1})", f"Category {index}", priority=True
@@ -49,6 +52,7 @@ class Browser(Screen[None]):
         self.playback = playback
         self.search = Search(playback, search_catalog, context_tracks, artist_releases)
         self.library = Library(playback, saved_items)
+        self._preparing_removal = False
         self._mode = "search"
         self._detail_from: SearchCategory | None = None
         self._return_to_search = False
@@ -302,6 +306,14 @@ class Browser(Screen[None]):
             sidebar.query_one(f"#{self._sidebar_focus}").focus()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "remove_from_playlist":
+            return (
+                self.app.playlist_client is not None
+                and isinstance(self.focused, TrackList)
+                and self.focused.id == "detail-tracks"
+                and self.search.selected_playlist() is not None
+                and self._selected_track() is not None
+            )
         if action == "add_to_playlist":
             return (
                 self.app.playlist_client is not None
@@ -348,6 +360,54 @@ class Browser(Screen[None]):
 
         self.app.push_screen(PlaylistPicker(client, uri), restore_focus)
 
+    def action_remove_from_playlist(self) -> None:
+        if self._preparing_removal:
+            return
+        self._preparing_removal = True
+        self._prepare_removal()
+
+    @work
+    async def _prepare_removal(self) -> None:
+        try:
+            client = self.app.playlist_client
+            playlist = self.search.selected_playlist()
+            rows = self.focused
+            if client is None or playlist is None or not isinstance(rows, TrackList):
+                return
+            detail_id, result = playlist
+            index = rows.highlighted
+            if index is None or not result.uri or not self._selected_track():
+                return
+            track = rows.tracks[index]
+            snapshot = await client.playlist_removal_snapshot(result.uri)
+            if (
+                self.app.screen_stack[-1:] != [self]
+                or self.focused is not rows
+                or rows.highlighted != index
+                or self.search.selected_playlist() != playlist
+            ):
+                return
+
+            def finish(total: int | None) -> None:
+                if total is not None:
+                    self.search.playlist_track_removed(detail_id, index, total)
+                    self.notify(f"Track removed from {result.name}.", markup=False)
+                if rows.is_mounted:
+                    rows.focus()
+
+            self.app.push_screen(
+                RemoveTrack(client, result.uri, result.name, track, snapshot), finish
+            )
+        except SpotifyError as error:
+            message = str(error)
+            if isinstance(error, SignInRequired):
+                self.playback.needs_sign_in = True
+                message += " Return to Now Playing and press r to authorize."
+            if self.app.screen_stack[-1:] == [self]:
+                self.notify(message, severity="warning", markup=False)
+        finally:
+            self._preparing_removal = False
+
     def action_toggle_playback(self) -> None:
         self.action_send_playback(PlaybackCommand.TOGGLE)
 
@@ -357,7 +417,11 @@ class Browser(Screen[None]):
     @work
     async def _run_command(self, command: PlaybackCommand) -> None:
         accepted = await self.playback.command(command)
-        if not accepted and self.playback.message and self.app.screen is self:
+        if (
+            not accepted
+            and self.playback.message
+            and self.app.screen_stack[-1:] == [self]
+        ):
             self.notify(self.playback.message, severity="warning")
         self._sync_player()
 
@@ -368,12 +432,12 @@ class Browser(Screen[None]):
 
     @work
     async def _poll_playback(self) -> None:
-        if self.app.screen is self:
+        if self.app.screen_stack[-1:] == [self]:
             await self.playback.refresh()
             self._sync_player()
 
     def _sync_player(self) -> None:
-        if self.app.screen is not self:
+        if self.app.screen_stack[-1:] != [self]:
             return
         self.query_one(MiniPlayer).sync()
         position = int(self.playback.position)
