@@ -256,7 +256,10 @@ async def test_live_keyboard_playback_controls(tmp_path) -> None:
 @pytest.mark.parametrize(
     ("response", "message"),
     [
-        (httpx.Response(404), "No active Spotify device"),
+        (
+            httpx.Response(404, json={"error": {"reason": "NO_ACTIVE_DEVICE"}}),
+            "No active Spotify device",
+        ),
         (
             httpx.Response(403, json={"error": {"reason": "RESTRICTION_VIOLATED"}}),
             "does not allow",

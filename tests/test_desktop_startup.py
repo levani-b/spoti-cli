@@ -54,7 +54,10 @@ async def test_startup_waits_for_new_computer_and_suppresses_output(commands) ->
             {"remote", "desktop"},
         ]
     )
-    assert await desktop.start_desktop(discover) is None
+    evidence = desktop.DesktopDiscovery("ubuntu")
+    assert await desktop.start_desktop(discover, evidence) is None
+    assert evidence.running and evidence.launched_at is not None
+    assert evidence.baseline == {"remote"} and evidence.device_id == "desktop"
     assert check.call_count == 2
     launch.assert_called_once_with(
         ["spotify"],

@@ -5,11 +5,23 @@ import socket
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from time import monotonic
 
 from .errors import RateLimited, SignInRequired, SpotifyError
 
 DiscoverComputers = Callable[[], Awaitable[set[str]]]
 DISCOVERY_DELAYS = (0.5, 1, 2, 3)
+STARTUP_DISCOVERY_WINDOW = 20
+
+
+@dataclass
+class DesktopDiscovery:
+    hostname: str
+    running: bool = False
+    baseline: set[str] | None = None
+    launched_at: float | None = None
+    device_id: str | None = None
 
 
 def _spotify_running() -> bool:
@@ -35,7 +47,9 @@ def _launch() -> subprocess.Popen:
     )
 
 
-async def start_desktop(discover: DiscoverComputers | None) -> str | None:
+async def start_desktop(
+    discover: DiscoverComputers | None, desktop: DesktopDiscovery | None = None
+) -> str | None:
     """Start the Linux desktop client and return a warning if startup fails."""
     if not sys.platform.startswith("linux"):
         return None
@@ -50,6 +64,8 @@ async def start_desktop(discover: DiscoverComputers | None) -> str | None:
             return "Could not coordinate Spotify desktop startup."
         try:
             if await asyncio.to_thread(_spotify_running):
+                if desktop is not None:
+                    desktop.running = True
                 return None
         except (OSError, subprocess.SubprocessError):
             return "Could not check whether Spotify desktop is already running."
@@ -59,6 +75,8 @@ async def start_desktop(discover: DiscoverComputers | None) -> str | None:
         if discover is not None:
             try:
                 before = await asyncio.wait_for(discover(), timeout=2)
+                if desktop is not None:
+                    desktop.baseline = before
             except SignInRequired:
                 discovery_warning = (
                     "Sign in with r to discover the Spotify desktop device."
@@ -73,11 +91,17 @@ async def start_desktop(discover: DiscoverComputers | None) -> str | None:
         try:
             # Spotify may have been started by the user during the baseline request.
             if discover is not None and await asyncio.to_thread(_spotify_running):
+                if desktop is not None:
+                    desktop.running = True
+                    desktop.baseline = None
                 return None
         except (OSError, subprocess.SubprocessError):
             return "Could not check whether Spotify desktop is already running."
         try:
             process = await asyncio.to_thread(_launch)
+            if desktop is not None:
+                desktop.running = True
+                desktop.launched_at = monotonic()
         except FileNotFoundError:
             return "Spotify desktop was not found. The spotify command must be on PATH."
         except OSError:
@@ -86,6 +110,8 @@ async def start_desktop(discover: DiscoverComputers | None) -> str | None:
         for delay in DISCOVERY_DELAYS:
             await asyncio.sleep(delay)
             if (exit_code := process.poll()) not in (None, 0):
+                if desktop is not None:
+                    desktop.running = False
                 return f"Spotify desktop exited during startup (status {exit_code})."
             if discover is None or discovery_warning is not None:
                 return discovery_warning
@@ -97,7 +123,13 @@ async def start_desktop(discover: DiscoverComputers | None) -> str | None:
                 return "Spotify rate limited device discovery. Try again shortly."
             except (SpotifyError, TimeoutError):
                 continue
-            if devices - before:
+            if new_devices := devices - before:
+                if (
+                    desktop is not None
+                    and desktop.baseline is not None
+                    and len(new_devices) == 1
+                ):
+                    desktop.device_id = next(iter(new_devices))
                 return None
         return (
             "Spotify desktop started, but its playback device is not available yet. "

@@ -1,5 +1,7 @@
 import asyncio
 import os
+import socket
+import sys
 from collections.abc import Awaitable, Callable
 
 import httpx
@@ -14,7 +16,7 @@ from .screens.now_playing import NowPlaying
 from .screens.search import ArtistReleases, CatalogSearch, ContextTracks
 from .spotify.auth import SpotifyAuth, TokenStore
 from .spotify.client import SpotifyClient
-from .spotify.desktop import start_desktop
+from .spotify.desktop import DesktopDiscovery, start_desktop
 
 
 class SpotiApp(App[None]):
@@ -83,9 +85,14 @@ async def run_live() -> None:
         artist_releases = None
         saved_items = None
         discover_computers = None
+        desktop = (
+            DesktopDiscovery(socket.gethostname())
+            if sys.platform.startswith("linux")
+            else None
+        )
         if client_id:
             auth = SpotifyAuth(http, client_id, TokenStore(client_id))
-            client = SpotifyClient(http, auth)
+            client = SpotifyClient(http, auth, desktop=desktop)
             playback = LivePlayback(
                 client.get_playback, auth.sign_in, client.send_command
             )
@@ -100,5 +107,5 @@ async def run_live() -> None:
             context_tracks,
             artist_releases,
             saved_items,
-            desktop_startup=lambda: start_desktop(discover_computers),
+            desktop_startup=lambda: start_desktop(discover_computers, desktop),
         ).run_async()

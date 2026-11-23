@@ -80,7 +80,9 @@ async def test_browse_page_and_play_exact_context_position(tmp_path, kind) -> No
             assert request.url.path == "/v1/me/player/play"
             commands.append(json.loads(request.content))
             if len(commands) == 1:
-                return httpx.Response(404)
+                return httpx.Response(
+                    404, json={"error": {"reason": "NO_ACTIVE_DEVICE"}}
+                )
             current = duplicate
             return httpx.Response(204)
         assert request.url.path == "/v1/me/player"

@@ -10,6 +10,18 @@ class PlaybackUncertain(SpotifyError):
     """Spotify may have applied a command before the connection failed."""
 
 
+class NoActiveDevice(SpotifyError):
+    """Spotify explicitly reported that it has no active playback device."""
+
+
+class PlaybackNotFound(SpotifyError):
+    """A playback request returned a 404 without an explicit device reason."""
+
+
+class DeviceDiscoveryUnavailable(SpotifyError):
+    """A temporary error prevented reading available devices."""
+
+
 class RateLimited(SpotifyError):
     def __init__(
         self,

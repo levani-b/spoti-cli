@@ -1,3 +1,4 @@
+import asyncio
 from math import isfinite
 from time import monotonic
 from urllib.parse import parse_qs, urlsplit
@@ -13,7 +14,16 @@ from ..playback import (
     Track,
 )
 from .auth import SpotifyAuth
-from .errors import PlaybackUncertain, RateLimited, SignInRequired, SpotifyError
+from .desktop import STARTUP_DISCOVERY_WINDOW, DesktopDiscovery
+from .errors import (
+    DeviceDiscoveryUnavailable,
+    NoActiveDevice,
+    PlaybackNotFound,
+    PlaybackUncertain,
+    RateLimited,
+    SignInRequired,
+    SpotifyError,
+)
 from .search import (
     LibraryPage,
     ReleaseGroup,
@@ -27,6 +37,8 @@ from .search import (
 )
 
 PLAYER_URL = "https://api.spotify.com/v1/me/player"
+DEVICES_URL = f"{PLAYER_URL}/devices"
+RECOVERY_DELAYS = (0, 0.5, 1, 2, 3)
 SEARCH_URL = "https://api.spotify.com/v1/search"
 ALBUMS_URL = "https://api.spotify.com/v1/albums/"
 ARTISTS_URL = "https://api.spotify.com/v1/artists/"
@@ -56,25 +68,40 @@ COMMAND_PARAMS = {
 
 
 class SpotifyClient:
-    def __init__(self, http: httpx.AsyncClient, auth: SpotifyAuth) -> None:
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        auth: SpotifyAuth,
+        *,
+        desktop: DesktopDiscovery | None = None,
+    ) -> None:
         self.http = http
         self.auth = auth
+        self.desktop = desktop
         self._retry_at = 0.0
         self._rate_limit_message = ""
 
     async def get_computer_device_ids(self) -> set[str]:
-        response = await self._api_request("GET", f"{PLAYER_URL}/devices")
+        return self._computer_ids(await self._available_devices())
+
+    async def _available_devices(self) -> list[dict[str, object]]:
+        response = await self._api_request("GET", DEVICES_URL)
         try:
             devices = response.json()["devices"]
-            if not isinstance(devices, list):
+            if not isinstance(devices, list) or not all(
+                isinstance(device, dict) for device in devices
+            ):
                 raise ValueError
         except (KeyError, TypeError, ValueError):
             raise SpotifyError("Spotify returned an invalid device list.") from None
+        return devices
+
+    @staticmethod
+    def _computer_ids(devices: list[dict[str, object]]) -> set[str]:
         return {
             identifier
             for device in devices
-            if isinstance(device, dict)
-            and str(device.get("type", "")).lower() == "computer"
+            if str(device.get("type", "")).lower() == "computer"
             and device.get("is_restricted") is not True
             and isinstance(identifier := device.get("id"), str)
             and identifier
@@ -286,7 +313,90 @@ class SpotifyClient:
                     body["offset"] = {"position": value.position}
             elif isinstance(value, str):
                 body = {"uris": [value]}
-        await self._api_request(method, f"{PLAYER_URL}/{command}", params, body)
+        url = f"{PLAYER_URL}/{command}"
+        try:
+            await self._api_request(method, url, params, body)
+        except (NoActiveDevice, PlaybackNotFound) as error:
+            if (
+                self.desktop is None
+                or command is not PlaybackCommand.PLAY
+                or body is None
+            ):
+                raise
+            device_id = await self._recover_device(self.desktop, error)
+            try:
+                await self._api_request(method, url, {"device_id": device_id}, body)
+            except NoActiveDevice:
+                raise SpotifyError(
+                    "Spotify could not start playback on the Ubuntu device. Try again when it is ready."
+                ) from None
+
+    async def _recover_device(
+        self,
+        desktop: DesktopDiscovery,
+        initial_error: NoActiveDevice | PlaybackNotFound,
+    ) -> str:
+        last_discovery_error = None
+        for delay in RECOVERY_DELAYS:
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                devices = await asyncio.wait_for(self._available_devices(), timeout=2)
+            except (DeviceDiscoveryUnavailable, TimeoutError) as error:
+                last_discovery_error = error
+                continue
+
+            last_discovery_error = None
+            if any(device.get("is_active") is True for device in devices):
+                if isinstance(initial_error, PlaybackNotFound):
+                    raise initial_error
+                raise SpotifyError(
+                    "Another Spotify device is active. Local playback was left unchanged."
+                )
+            if any(device.get("is_active") is not False for device in devices):
+                raise SpotifyError(
+                    "Spotify did not confirm which devices are active. Playback was left unchanged."
+                )
+            if not desktop.running:
+                continue
+            named = [
+                device
+                for device in devices
+                if str(device.get("type", "")).lower() == "computer"
+                and str(device.get("name", "")).casefold()
+                == desktop.hostname.casefold()
+            ]
+            if named:
+                candidates = self._computer_ids(named)
+                if not candidates:
+                    raise SpotifyError(
+                        "The Ubuntu Spotify device is restricted or unavailable."
+                    )
+            elif desktop.device_id is not None:
+                candidates = self._computer_ids(devices) & {desktop.device_id}
+            elif (
+                desktop.baseline is not None
+                and desktop.launched_at is not None
+                and monotonic() - desktop.launched_at < STARTUP_DISCOVERY_WINDOW
+            ):
+                candidates = self._computer_ids(devices) - desktop.baseline
+            else:
+                candidates = set()
+            if len(candidates) > 1:
+                raise SpotifyError(
+                    "Several Spotify computers are available. Select a device in Spotify and try again."
+                )
+            if candidates:
+                device_id = next(iter(candidates))
+                desktop.device_id = device_id
+                return device_id
+        if last_discovery_error is not None:
+            raise SpotifyError(
+                "Could not check Spotify devices in time. Try playing again."
+            ) from None
+        raise SpotifyError(
+            "The Ubuntu Spotify device is not available yet. Check Spotify and try again."
+        )
 
     async def _api_request(
         self,
@@ -342,20 +452,25 @@ class SpotifyClient:
             self._rate_limit_message = str(error)
             raise error
         if modify:
-            if response.status_code == 404 or reason == "NO_ACTIVE_DEVICE":
-                raise SpotifyError(
-                    "No active Spotify device. Open Spotify and start playback."
-                )
+            if (
+                response.status_code == 403
+                and "insufficient_scope"
+                in response.headers.get("WWW-Authenticate", "").lower()
+            ):
+                raise SignInRequired("Press r to authorize playback controls.")
             if reason in ("RESTRICTION_VIOLATED", "DEVICE_NOT_CONTROLLABLE"):
                 raise SpotifyError(
                     "Spotify does not allow that action on the current device or track."
                 )
+            if reason == "NO_ACTIVE_DEVICE":
+                raise NoActiveDevice(
+                    "No active Spotify device. Open Spotify and start playback."
+                )
+            if response.status_code == 404:
+                raise PlaybackNotFound(
+                    "Spotify could not find the requested playback device or content (404)."
+                )
             if response.status_code == 403:
-                if (
-                    "insufficient_scope"
-                    in response.headers.get("WWW-Authenticate", "").lower()
-                ):
-                    raise SignInRequired("Press r to authorize playback controls.")
                 raise SpotifyError(
                     "Spotify denied the command. Check Premium and device permissions."
                 )
@@ -365,6 +480,18 @@ class SpotifyClient:
                 )
             raise SpotifyError(
                 f"Spotify rejected the playback command ({response.status_code})."
+            )
+        if url == DEVICES_URL:
+            if response.status_code >= 500:
+                raise DeviceDiscoveryUnavailable(
+                    "Spotify device discovery is temporarily unavailable."
+                )
+            if response.status_code == 403:
+                raise SpotifyError(
+                    "Spotify denied device discovery. Check your app permissions."
+                )
+            raise SpotifyError(
+                f"Spotify could not list playback devices ({response.status_code})."
             )
         if url == SEARCH_URL:
             raise SpotifyError(
@@ -453,6 +580,10 @@ class SpotifyClient:
             if method != "GET":
                 raise PlaybackUncertain(
                     "Could not confirm the Spotify command. Playback will refresh."
+                ) from None
+            if url == DEVICES_URL:
+                raise DeviceDiscoveryUnavailable(
+                    "Cannot reach Spotify to discover devices."
                 ) from None
             if url == RECENT_URL:
                 raise SpotifyError(

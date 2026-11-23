@@ -78,6 +78,7 @@ class LivePlayback:
         self._retry_at = 0.0
         self._lock = asyncio.Lock()
         self._needs_refresh = False
+        self._pending_plays: dict[str | ContextPlayback, asyncio.Future[bool]] = {}
 
     @property
     def track(self) -> Track | None:
@@ -119,7 +120,18 @@ class LivePlayback:
             return False
 
     async def play_track(self, track_uri: str | ContextPlayback) -> bool:
-        return await self.command(PlaybackCommand.PLAY, track_uri=track_uri)
+        if pending := self._pending_plays.get(track_uri):
+            return await asyncio.shield(pending)
+        pending = asyncio.get_running_loop().create_future()
+        self._pending_plays[track_uri] = pending
+        try:
+            accepted = await self.command(PlaybackCommand.PLAY, track_uri=track_uri)
+            pending.set_result(accepted)
+            return accepted
+        finally:
+            self._pending_plays.pop(track_uri)
+            if not pending.done():
+                pending.cancel()
 
     async def command(
         self,
