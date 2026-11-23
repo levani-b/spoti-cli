@@ -96,7 +96,7 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
         )
         async with app.run_test(size=(65, 22)) as pilot:
             await app.workers.wait_for_complete()
-            await pilot.press("L", "3")
+            await pilot.press("ctrl+g", "down", "enter", "3")
             await app.workers.wait_for_complete()
             library = app.screen
             assert isinstance(library, Browser)
@@ -174,7 +174,7 @@ async def test_playlist_list_permission_failure_and_retry(tmp_path) -> None:
         store.save(Tokens("new", "refresh", time() + 3600, SCOPE))
         app = SpotiApp(LivePlayback(), saved_items=client.get_saved_items)
         async with app.run_test() as pilot:
-            await pilot.press("L", "3")
+            await pilot.press("ctrl+g", "down", "enter", "3")
             await app.workers.wait_for_complete()
             status = app.screen.query_one("#status-playlist", Static)
             assert "could not load your playlists (503)" in str(status.render())

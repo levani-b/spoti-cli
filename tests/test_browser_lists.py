@@ -175,7 +175,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
         if path == "/v1/me/playlists":
             return httpx.Response(200, json={"items": [], "next": None})
         if path == "/v1/me/player/recently-played":
-            assert dict(request.url.params) == {"limit": "30"}
+            assert dict(request.url.params) == {"limit": "29"}
             duplicate = {"played_at": "2026-11-22T15:00:00Z", "track": track}
             return httpx.Response(
                 200,

@@ -93,7 +93,7 @@ async def test_browse_page_and_play_exact_context_position(tmp_path, kind) -> No
         app = SpotiApp(playback, client.search, client.get_context_tracks)
         async with app.run_test(size=(60, 20)) as pilot:
             await app.workers.wait_for_complete()
-            await pilot.press("/")
+            await pilot.press("ctrl+g")
             screen = app.screen
             query = screen.query_one(Input)
             query.value = "original query"

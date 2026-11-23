@@ -47,18 +47,12 @@ class SpotiApp(App[None]):
                 ),
                 "browser",
             )
-        self.push_screen(
-            NowPlaying(
-                self.playback,
-                self.search_catalog,
-                self.saved_items,
-            )
-        )
+        self.push_screen(NowPlaying(self.playback))
 
-    def open_browser(self, destination: str | None = None) -> None:
+    def open_browser(self) -> None:
         browser = self.get_screen("browser", Browser)
         self.push_screen(browser)
-        browser.call_after_refresh(browser.open, destination)
+        browser.call_after_refresh(browser.open)
 
 
 def main() -> None:

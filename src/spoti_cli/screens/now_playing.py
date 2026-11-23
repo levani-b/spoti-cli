@@ -7,19 +7,13 @@ from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
-from .library import SavedItems
 from .mini_player import format_time
-from .search import CatalogSearch
 
 PLAYBACK_BINDINGS = [
     Binding("p", "toggle_playback", "Play/Pause"),
     Binding("n", "send_playback('next')", "Next"),
     Binding("b", "send_playback('previous')", "Previous"),
     Binding("s", "send_playback('seek')", "Restart"),
-    Binding("plus", "send_playback('volume_up')", "Volume Up"),
-    Binding("minus", "send_playback('volume_down')", "Volume Down"),
-    Binding("h", "send_playback('seek_back')", "Seek Back"),
-    Binding("l", "send_playback('seek_forward')", "Seek Forward"),
     Binding("S", "send_playback('toggle_shuffle')", "Shuffle"),
     Binding("R", "send_playback('cycle_repeat')", "Repeat"),
 ]
@@ -30,20 +24,11 @@ class NowPlaying(Screen[None]):
         *PLAYBACK_BINDINGS,
         Binding("r", "refresh_spotify", "Connect/Retry"),
         Binding("ctrl+g", "open_browser", "Browser"),
-        Binding("slash", "open_search", "Search"),
-        Binding("L", "open_library", "Library"),
     ]
 
-    def __init__(
-        self,
-        playback: FakePlayback | LivePlayback,
-        search_catalog: CatalogSearch | None = None,
-        saved_items: SavedItems | None = None,
-    ) -> None:
+    def __init__(self, playback: FakePlayback | LivePlayback) -> None:
         super().__init__()
         self.playback = playback
-        self.search_catalog = search_catalog
-        self.saved_items = saved_items
         self._shown_snapshot = None
         self._shown_position = -1
         self._shown_status = ""
@@ -82,27 +67,14 @@ class NowPlaying(Screen[None]):
                 if isinstance(self.playback, FakePlayback)
                 else (
                     "[p] Play/Pause   [n] Next   [b] Previous\n"
-                    "[s] Restart   [h/l] Seek ±5s   [+/-] Volume\n"
-                    "[S] Shuffle   [R] Repeat   [r] Connect   [q] Quit"
+                    "[s] Restart   [S] Shuffle   [R] Repeat\n"
+                    "[Ctrl+G] Browser   [r] Connect   [q] Quit"
                 )
             )
-            if self.search_catalog is not None:
-                shortcuts += "\n[Ctrl+G] Browser   [/] Search"
-            if self.saved_items is not None:
-                shortcuts += (
-                    "   [L] Library"
-                    if self.search_catalog is not None
-                    else "\n[Ctrl+G] Browser   [L] Library"
-                )
-            elif (
-                isinstance(self.playback, LivePlayback) and self.search_catalog is None
-            ):
-                shortcuts += "\n[Ctrl+G] Browser"
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
         minimum_height = 20 if isinstance(self.playback, LivePlayback) else 17
-        minimum_height += isinstance(self.playback, LivePlayback)
         self.set_class(event.size.height < minimum_height, "compact")
 
     def on_mount(self) -> None:
@@ -120,10 +92,6 @@ class NowPlaying(Screen[None]):
             return self.playback.send is not None
         if action == "refresh_spotify":
             return isinstance(self.playback, LivePlayback)
-        if action == "open_search":
-            return self.search_catalog is not None
-        if action == "open_library":
-            return self.saved_items is not None
         if action == "open_browser":
             return isinstance(self.playback, LivePlayback)
         return True
@@ -141,12 +109,6 @@ class NowPlaying(Screen[None]):
 
     def action_refresh_spotify(self) -> None:
         self._request_refresh(interactive=True)
-
-    def action_open_search(self) -> None:
-        self.app.open_browser("search")
-
-    def action_open_library(self) -> None:
-        self.app.open_browser("library")
 
     def action_open_browser(self) -> None:
         self.app.open_browser()
@@ -184,16 +146,14 @@ class NowPlaying(Screen[None]):
         if not isinstance(self.playback, LivePlayback):
             return
         snapshot = self.playback.snapshot
-        volume = shuffle = repeat = "—"
+        shuffle = repeat = "—"
         if snapshot:
-            if snapshot.volume is not None:
-                volume = f"{snapshot.volume}%"
             if snapshot.shuffle is not None:
                 shuffle = "On" if snapshot.shuffle else "Off"
             if snapshot.repeat is not None:
                 repeat = snapshot.repeat.title()
         self.query_one("#playback-modes", Static).update(
-            f"Vol {volume}  Shuffle {shuffle}  Repeat {repeat}"
+            f"Shuffle {shuffle}  Repeat {repeat}"
         )
 
     def refresh_playback(self) -> None:

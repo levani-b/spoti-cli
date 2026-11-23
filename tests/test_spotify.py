@@ -406,13 +406,29 @@ async def test_extended_playback_keyboard_controls(tmp_path) -> None:
             await app.workers.wait_for_complete()
             modes = app.screen.query_one("#playback-modes", Static)
             bar = app.screen.query_one("#progress", ProgressBar)
-            assert str(modes.render()) == "Vol 98%  Shuffle Off  Repeat Off"
+            assert str(modes.render()) == "Shuffle Off  Repeat Off"
+            hints = str(app.screen.query_one("#shortcuts", Static).render())
+            assert "[Ctrl+G] Browser" in hints
+            assert all(
+                label not in hints for label in ("Search", "Library", "Volume", "Seek")
+            )
+            await pilot.press("/", "L", "+", "-", "h", "l")
+            assert app.screen.query_one("#playback-modes", Static) is modes
+            assert not commands
+            await pilot.press("ctrl+g", "tab", "+", "-", "h", "l")
+            await app.workers.wait_for_complete()
+            assert not commands
+            await pilot.press("ctrl+g")
+
+            for command in (
+                PlaybackCommand.VOLUME_UP,
+                PlaybackCommand.VOLUME_UP,
+                PlaybackCommand.VOLUME_DOWN,
+                PlaybackCommand.SEEK_BACK,
+                PlaybackCommand.SEEK_FORWARD,
+            ):
+                await app.playback.command(command)
             for key, text in (
-                ("+", "Vol 100%"),
-                ("+", "Vol 100%"),
-                ("-", "Vol 95%"),
-                ("h", "Vol 95%"),
-                ("l", "Vol 95%"),
                 ("S", "Shuffle On"),
                 ("S", "Shuffle Off"),
                 ("R", "Repeat Context"),
@@ -427,10 +443,9 @@ async def test_extended_playback_keyboard_controls(tmp_path) -> None:
             volume, position = 3, 178000
             await pilot.press("r")
             await app.workers.wait_for_complete()
-            await pilot.press("-", "l")
-            await app.workers.wait_for_complete()
-            assert "Vol 0%" in str(modes.render())
-            assert bar.progress == 179
+            await app.playback.command(PlaybackCommand.VOLUME_DOWN)
+            await app.playback.command(PlaybackCommand.SEEK_FORWARD)
+            assert int(app.playback.position) == 179
     assert commands == [
         ("volume", {"volume_percent": "100"}),
         ("volume", {"volume_percent": "95"}),

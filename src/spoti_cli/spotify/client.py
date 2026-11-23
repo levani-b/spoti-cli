@@ -32,6 +32,7 @@ ALBUMS_URL = "https://api.spotify.com/v1/albums/"
 ARTISTS_URL = "https://api.spotify.com/v1/artists/"
 MY_PLAYLISTS_URL = "https://api.spotify.com/v1/me/playlists"
 RECENT_URL = "https://api.spotify.com/v1/me/player/recently-played"
+RECENT_LIMIT = 29
 SAVED_URLS = {
     SearchCategory.TRACK: "https://api.spotify.com/v1/me/tracks",
     SearchCategory.ALBUM: "https://api.spotify.com/v1/me/albums",
@@ -173,7 +174,7 @@ class SpotifyClient:
         )
 
     async def _get_recently_played(self) -> LibraryPage:
-        response = await self._api_request("GET", RECENT_URL, {"limit": 30})
+        response = await self._api_request("GET", RECENT_URL, {"limit": RECENT_LIMIT})
         try:
             entries = response.json()["items"]
             if not isinstance(entries, list):
@@ -182,7 +183,7 @@ class SpotifyClient:
             raise SpotifyError("Spotify returned invalid listening history.") from None
         results = []
         seen = set()
-        for entry in entries[:30]:
+        for entry in entries[:RECENT_LIMIT]:
             result = parse_saved_item(SearchCategory.TRACK, entry)
             if result is None:
                 continue

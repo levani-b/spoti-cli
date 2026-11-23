@@ -111,11 +111,7 @@ class Browser(Screen[None]):
     def on_resize(self, event: Resize) -> None:
         self.set_class(event.size.width < 48, "narrow")
 
-    def open(self, destination: str | None) -> None:
-        if destination == "search":
-            self.action_focus_search()
-        elif destination == "library":
-            self.action_library()
+    def open(self) -> None:
         self._sync_player()
 
     def _cancel_query(self) -> bool:
@@ -345,6 +341,8 @@ class Browser(Screen[None]):
             self._sync_player()
 
     def _sync_player(self) -> None:
+        if self.app.screen is not self:
+            return
         self.query_one(MiniPlayer).sync()
         position = int(self.playback.position)
         track = self.playback.track

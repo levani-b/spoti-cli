@@ -63,7 +63,7 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
         app = SpotiApp(playback, client.search)
         async with app.run_test(size=(54, 16)) as pilot:
             await app.workers.wait_for_complete()
-            await pilot.press("/")
+            await pilot.press("ctrl+g")
             assert isinstance(app.screen, Browser)
             mini = app.screen.query_one("#mini-player", Static)
             assert "Playing · Current track" in str(mini.render())
@@ -127,7 +127,7 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
 
     app = SpotiApp(LivePlayback(), search)
     async with app.run_test() as pilot:
-        await pilot.press("/")
+        await pilot.press("ctrl+g")
         query = app.screen.query_one(Input)
         results = app.screen.query_one("#search-results", OptionList)
         status = app.screen.query_one("#search-status", Static)
@@ -189,7 +189,7 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
         client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
         app = SpotiApp(LivePlayback(), client.search)
         async with app.run_test(size=(54, 16)) as pilot:
-            await pilot.press("/")
+            await pilot.press("ctrl+g")
             screen = app.screen
             tabs = screen.query_one(Tabs)
             query = screen.query_one(Input)
@@ -272,7 +272,7 @@ async def test_tab_change_ignores_old_category_results() -> None:
 
     app = SpotiApp(LivePlayback(), search)
     async with app.run_test() as pilot:
-        await pilot.press("/")
+        await pilot.press("ctrl+g")
         app.screen.query_one(Input).value = "relay"
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=1)
