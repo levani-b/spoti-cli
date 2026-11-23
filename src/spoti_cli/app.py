@@ -1,7 +1,9 @@
 import asyncio
 import os
+from collections.abc import Awaitable, Callable
 
 import httpx
+from textual import work
 from textual.app import App
 from textual.binding import Binding
 
@@ -12,6 +14,7 @@ from .screens.now_playing import NowPlaying
 from .screens.search import ArtistReleases, CatalogSearch, ContextTracks
 from .spotify.auth import SpotifyAuth, TokenStore
 from .spotify.client import SpotifyClient
+from .spotify.desktop import start_desktop
 
 
 class SpotiApp(App[None]):
@@ -27,6 +30,8 @@ class SpotiApp(App[None]):
         context_tracks: ContextTracks | None = None,
         artist_releases: ArtistReleases | None = None,
         saved_items: SavedItems | None = None,
+        *,
+        desktop_startup: Callable[[], Awaitable[str | None]] | None = None,
     ) -> None:
         super().__init__(ansi_color=True)
         self.playback = playback if playback is not None else FakePlayback()
@@ -34,6 +39,7 @@ class SpotiApp(App[None]):
         self.context_tracks = context_tracks
         self.artist_releases = artist_releases
         self.saved_items = saved_items
+        self.desktop_startup = desktop_startup
 
     def on_mount(self) -> None:
         if isinstance(self.playback, LivePlayback):
@@ -48,6 +54,15 @@ class SpotiApp(App[None]):
                 "browser",
             )
         self.push_screen(NowPlaying(self.playback))
+        if self.desktop_startup is not None:
+            self._start_desktop(self.desktop_startup)
+
+    @work
+    async def _start_desktop(
+        self, startup: Callable[[], Awaitable[str | None]]
+    ) -> None:
+        if warning := await startup():
+            self.notify(warning, title="Spotify desktop", severity="warning")
 
     def open_browser(self) -> None:
         browser = self.get_screen("browser", Browser)
@@ -67,6 +82,7 @@ async def run_live() -> None:
         context_tracks = None
         artist_releases = None
         saved_items = None
+        discover_computers = None
         if client_id:
             auth = SpotifyAuth(http, client_id, TokenStore(client_id))
             client = SpotifyClient(http, auth)
@@ -77,6 +93,12 @@ async def run_live() -> None:
             context_tracks = client.get_context_tracks
             artist_releases = client.get_artist_releases
             saved_items = client.get_saved_items
+            discover_computers = client.get_computer_device_ids
         await SpotiApp(
-            playback, search_catalog, context_tracks, artist_releases, saved_items
+            playback,
+            search_catalog,
+            context_tracks,
+            artist_releases,
+            saved_items,
+            desktop_startup=lambda: start_desktop(discover_computers),
         ).run_async()

@@ -62,6 +62,24 @@ class SpotifyClient:
         self._retry_at = 0.0
         self._rate_limit_message = ""
 
+    async def get_computer_device_ids(self) -> set[str]:
+        response = await self._api_request("GET", f"{PLAYER_URL}/devices")
+        try:
+            devices = response.json()["devices"]
+            if not isinstance(devices, list):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise SpotifyError("Spotify returned an invalid device list.") from None
+        return {
+            identifier
+            for device in devices
+            if isinstance(device, dict)
+            and str(device.get("type", "")).lower() == "computer"
+            and device.get("is_restricted") is not True
+            and isinstance(identifier := device.get("id"), str)
+            and identifier
+        }
+
     async def search(self, query: str, category: SearchCategory) -> list[SearchResult]:
         term = f"track:{query}" if category is SearchCategory.TRACK else query
         response = await self._api_request(
