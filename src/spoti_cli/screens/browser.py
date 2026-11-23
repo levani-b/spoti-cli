@@ -13,8 +13,9 @@ from ..spotify.search import SearchCategory
 from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
 from .mini_player import MiniPlayer, format_time
 from .now_playing import PLAYBACK_BINDINGS
+from .playlist_picker import PlaylistPicker
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
-from .track_list import PlayingRows
+from .track_list import PlayingRows, TrackOption
 
 
 class Browser(Screen[None]):
@@ -27,6 +28,7 @@ class Browser(Screen[None]):
         Binding("L", "library", "Library"),
         Binding("r", "connect", "Connect/Retry"),
         Binding("m", "more", "More / Retry"),
+        Binding("a", "add_to_playlist", "Add to playlist"),
         *(
             Binding(
                 str(index), f"category({index - 1})", f"Category {index}", priority=True
@@ -94,7 +96,7 @@ class Browser(Screen[None]):
                 )
                 yield Static("— / —", id="browser-time")
             yield Static(
-                "[Ctrl+G] Now Playing  [Tab] Focus  [F6] Pane  [m] More  [Esc] Back",
+                "[Ctrl+G] Now Playing  [Tab] Focus  [F6] Pane  [a] Add  [m] More  [Esc] Back",
                 id="browser-keys",
                 markup=False,
             )
@@ -300,6 +302,11 @@ class Browser(Screen[None]):
             sidebar.query_one(f"#{self._sidebar_focus}").focus()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "add_to_playlist":
+            return (
+                self.app.playlist_client is not None
+                and self._selected_track() is not None
+            )
         if action == "connect":
             return not isinstance(self.focused, Input)
         if action == "category":
@@ -315,6 +322,31 @@ class Browser(Screen[None]):
                 return False
             return self.playback.send is not None
         return True
+
+    def _selected_track(self) -> str | None:
+        rows = self.focused
+        if not isinstance(rows, OptionList) or rows.highlighted is None:
+            return None
+        option = rows.get_option_at_index(rows.highlighted)
+        if isinstance(option, TrackOption) and not option.disabled:
+            return option.uri
+        return None
+
+    def action_add_to_playlist(self) -> None:
+        client = self.app.playlist_client
+        uri = self._selected_track()
+        if client is None or uri is None:
+            return
+        rows = self.focused
+        self._cancel_query()
+
+        def restore_focus(playlist_uri: str | None) -> None:
+            if rows is not None and rows.is_mounted:
+                rows.focus()
+            if playlist_uri is not None:
+                self.search.refresh_open_playlist(playlist_uri)
+
+        self.app.push_screen(PlaylistPicker(client, uri), restore_focus)
 
     def action_toggle_playback(self) -> None:
         self.action_send_playback(PlaybackCommand.TOGGLE)

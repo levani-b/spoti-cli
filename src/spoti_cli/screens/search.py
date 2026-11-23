@@ -480,6 +480,20 @@ class Search(Vertical):
         if self.has_class("browse-artist") or self._track_page_failed:
             self.action_more_tracks()
 
+    def refresh_open_playlist(self, uri: str) -> None:
+        if (
+            not self.display
+            or not self.has_class("browse-tracks")
+            or self._context_uri != uri
+            or self._loading_tracks
+            or self._next_offset is not None
+        ):
+            return
+        rows = self.query_one(TrackList)
+        # Additions append, so existing positions and the selected row stay valid.
+        self._next_offset = rows.tracks[-1].position + 1 if rows.tracks else 0
+        self.action_more_tracks()
+
     @work(exclusive=True, group="context-tracks")
     async def _load_tracks(self, uri: str, offset: int, detail_id: int) -> None:
         status = self.query_one("#detail-status", Static)

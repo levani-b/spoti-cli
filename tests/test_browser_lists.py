@@ -235,7 +235,12 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
     assert calls.count("/v1/me/player/recently-played") == 1
 
     store.save(
-        Tokens("old", "refresh", time() + 3600, SCOPE.removesuffix(f" {RECENT_SCOPE}"))
+        Tokens(
+            "old",
+            "refresh",
+            time() + 3600,
+            " ".join(scope for scope in SCOPE.split() if scope != RECENT_SCOPE),
+        )
     )
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(403))

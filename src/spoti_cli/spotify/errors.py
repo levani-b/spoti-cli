@@ -22,6 +22,14 @@ class DeviceDiscoveryUnavailable(SpotifyError):
     """A temporary error prevented reading available devices."""
 
 
+class PlaylistAccessDenied(SpotifyError):
+    """The playlist is unavailable or the user lacks access to it."""
+
+
+class PlaylistWriteUncertain(SpotifyError):
+    """Spotify may have appended the track before the request failed."""
+
+
 class RateLimited(SpotifyError):
     def __init__(
         self,

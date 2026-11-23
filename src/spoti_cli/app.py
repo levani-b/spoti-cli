@@ -34,6 +34,7 @@ class SpotiApp(App[None]):
         saved_items: SavedItems | None = None,
         *,
         desktop_startup: Callable[[], Awaitable[str | None]] | None = None,
+        playlist_client: SpotifyClient | None = None,
     ) -> None:
         super().__init__(ansi_color=True)
         self.playback = playback if playback is not None else FakePlayback()
@@ -42,6 +43,7 @@ class SpotiApp(App[None]):
         self.artist_releases = artist_releases
         self.saved_items = saved_items
         self.desktop_startup = desktop_startup
+        self.playlist_client = playlist_client
 
     def on_mount(self) -> None:
         if isinstance(self.playback, LivePlayback):
@@ -85,6 +87,7 @@ async def run_live() -> None:
         artist_releases = None
         saved_items = None
         discover_computers = None
+        client = None
         desktop = (
             DesktopDiscovery(socket.gethostname())
             if sys.platform.startswith("linux")
@@ -108,4 +111,5 @@ async def run_live() -> None:
             artist_releases,
             saved_items,
             desktop_startup=lambda: start_desktop(discover_computers, desktop),
+            playlist_client=client,
         ).run_async()

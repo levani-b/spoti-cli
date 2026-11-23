@@ -20,6 +20,8 @@ from .errors import (
     NoActiveDevice,
     PlaybackNotFound,
     PlaybackUncertain,
+    PlaylistAccessDenied,
+    PlaylistWriteUncertain,
     RateLimited,
     SignInRequired,
     SpotifyError,
@@ -43,6 +45,7 @@ SEARCH_URL = "https://api.spotify.com/v1/search"
 ALBUMS_URL = "https://api.spotify.com/v1/albums/"
 ARTISTS_URL = "https://api.spotify.com/v1/artists/"
 MY_PLAYLISTS_URL = "https://api.spotify.com/v1/me/playlists"
+PROFILE_URL = "https://api.spotify.com/v1/me"
 RECENT_URL = "https://api.spotify.com/v1/me/player/recently-played"
 RECENT_LIMIT = 29
 SAVED_URLS = {
@@ -217,6 +220,63 @@ class SpotifyClient:
             ],
             next_offset,
         )
+
+    async def get_playlist_owner_id(self) -> str:
+        response = await self._api_request("GET", PROFILE_URL)
+        try:
+            identifier = response.json()["id"]
+            if not isinstance(identifier, str) or not identifier:
+                raise ValueError
+            return identifier
+        except (KeyError, TypeError, ValueError):
+            raise SpotifyError("Spotify did not return your user ID.") from None
+
+    async def get_editable_playlists(self, owner_id: str, offset: int) -> LibraryPage:
+        response = await self._api_request(
+            "GET", MY_PLAYLISTS_URL, {"limit": 20, "offset": offset}
+        )
+        items, next_offset = self._read_page(response, offset, "playlist page")
+        editable = []
+        for item in items:
+            result = parse_result(SearchCategory.PLAYLIST, item)
+            if result is None or not result.uri:
+                continue
+            url = self._playlist_items_url(result.uri)
+            if url is None:
+                continue
+            owner = item.get("owner")
+            owned = isinstance(owner, dict) and owner.get("id") == owner_id
+            if not owned:
+                if item.get("collaborative") is not True:
+                    continue
+                try:
+                    # Spotify limits item access to owners and collaborators.
+                    await self._api_request("GET", url, {"limit": 1})
+                except PlaylistAccessDenied:
+                    continue
+            editable.append(result)
+        return LibraryPage(editable, next_offset)
+
+    @staticmethod
+    def _playlist_items_url(uri: str) -> str | None:
+        prefix = "spotify:playlist:"
+        identifier = uri.removeprefix(prefix)
+        if uri.startswith(prefix) and identifier.isascii() and identifier.isalnum():
+            return f"{PLAYLISTS_URL}{identifier}/items"
+        return None
+
+    async def add_track_to_playlist(self, playlist_uri: str, track_uri: str) -> None:
+        url = self._playlist_items_url(playlist_uri)
+        identifier = track_uri.removeprefix("spotify:track:")
+        if (
+            not track_uri.startswith("spotify:track:")
+            or not identifier.isascii()
+            or not identifier.isalnum()
+        ):
+            raise SpotifyError("This track is unavailable for adding to a playlist.")
+        if url is None:
+            raise PlaylistAccessDenied("This Spotify playlist is unavailable.")
+        await self._api_request("POST", url, body={"uris": [track_uri]})
 
     async def _get_recently_played(self) -> LibraryPage:
         response = await self._api_request("GET", RECENT_URL, {"limit": RECENT_LIMIT})
@@ -407,7 +467,8 @@ class SpotifyClient:
     ) -> httpx.Response:
         if (remaining := self._retry_at - monotonic()) > 0:
             raise RateLimited(remaining, self._rate_limit_message)
-        modify = method != "GET"
+        playlist_write = method == "POST" and url.startswith(PLAYLISTS_URL)
+        modify = method != "GET" and not playlist_write
         read_playlist = method == "GET" and url.startswith(PLAYLISTS_URL)
         list_playlists = url == MY_PLAYLISTS_URL
         read_library = url in SAVED_URLS.values() and not list_playlists
@@ -417,6 +478,7 @@ class SpotifyClient:
             read_library=read_library,
             list_playlists=list_playlists,
             read_recent=url == RECENT_URL,
+            edit_playlists=playlist_write or url == PROFILE_URL,
         )
         response = await self._request(method, url, token, params, body)
         if response.status_code == 401:
@@ -427,6 +489,7 @@ class SpotifyClient:
                 read_library=read_library,
                 list_playlists=list_playlists,
                 read_recent=url == RECENT_URL,
+                edit_playlists=playlist_write or url == PROFILE_URL,
             )
             response = await self._request(method, url, token, params, body)
         if response.is_success:
@@ -451,6 +514,28 @@ class SpotifyClient:
             self._retry_at = monotonic() + error.retry_after
             self._rate_limit_message = str(error)
             raise error
+        if playlist_write:
+            if (
+                response.status_code == 403
+                and "insufficient_scope"
+                in response.headers.get("WWW-Authenticate", "").lower()
+            ):
+                raise SignInRequired("Spotify needs permission to edit playlists.")
+            if response.status_code in (403, 404):
+                raise PlaylistAccessDenied(
+                    "Spotify denied editing this playlist or it is unavailable."
+                )
+            if response.status_code >= 500:
+                raise PlaylistWriteUncertain(
+                    "Spotify could not confirm the addition. Check the playlist before trying again."
+                )
+            raise SpotifyError(
+                f"Spotify could not add this track ({response.status_code})."
+            )
+        if url == PROFILE_URL:
+            raise SpotifyError(
+                f"Spotify could not identify the signed-in user ({response.status_code})."
+            )
         if modify:
             if (
                 response.status_code == 403
@@ -505,9 +590,11 @@ class SpotifyClient:
                 raise SignInRequired(
                     "Spotify needs permission to read playlist tracks."
                 )
-            raise SpotifyError(
+            raise PlaylistAccessDenied(
                 "Spotify only provides tracks for playlists you own or collaborate on."
             )
+        if read_playlist and response.status_code == 404:
+            raise PlaylistAccessDenied("This Spotify playlist is unavailable.")
         if url == RECENT_URL:
             if response.status_code == 403:
                 if (
@@ -577,6 +664,14 @@ class SpotifyClient:
                 headers={"Authorization": f"Bearer {token}"},
             )
         except httpx.RequestError:
+            if url == PROFILE_URL:
+                raise SpotifyError(
+                    "Cannot reach Spotify to identify the signed-in user."
+                ) from None
+            if method == "POST" and url.startswith(PLAYLISTS_URL):
+                raise PlaylistWriteUncertain(
+                    "Spotify could not confirm the addition. Check the playlist before trying again."
+                ) from None
             if method != "GET":
                 raise PlaybackUncertain(
                     "Could not confirm the Spotify command. Playback will refresh."
