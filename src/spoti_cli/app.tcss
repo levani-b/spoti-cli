@@ -353,7 +353,7 @@ Browser.narrow #browser-content {
     height: 1fr;
 }
 
-PlaylistPicker, RemoveTrack {
+PlaylistPicker, RemoveTrack, CreatePlaylist {
     align: center middle;
     background: transparent;
 }
@@ -380,13 +380,33 @@ PlaylistPicker, RemoveTrack {
     height: 3;
 }
 
-#playlist-picker-panel, #remove-dialog {
+#create-playlist-dialog {
+    width: 54;
+    max-width: 100%;
+    height: auto;
+    padding: 0 1;
+}
+
+#create-playlist-dialog Input, #create-playlist-dialog Checkbox {
+    background: ansi_default;
+}
+
+#create-playlist-status {
+    height: auto;
+    color: #b9aa7e;
+}
+
+#create-playlist-dialog Horizontal {
+    height: 3;
+}
+
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog {
     background: ansi_default;
     color: ansi_default;
 }
 
 .sidebar-section.active-section, #browser-content.active-section,
-#playlist-picker-panel, #remove-dialog {
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog {
     border: double $active-green;
     border-title-color: $active-green;
 }

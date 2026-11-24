@@ -91,6 +91,7 @@ class Library(Vertical):
         self._failed: set[SearchCategory] = set()
         self._markers: dict[str, int] = {}
         self._playing = False
+        self._refresh_playlists_pending = False
 
     def compose(self) -> ComposeResult:
         for category in CATEGORIES:
@@ -134,6 +135,32 @@ class Library(Vertical):
         self._failed.discard(category)
         self._load_page(category, offset)
 
+    def refresh_playlists(self, created: SearchResult | None = None) -> None:
+        category = SearchCategory.PLAYLIST
+        if created is not None:
+            self._append_playlists([created])
+        if category in self._loading:
+            self._refresh_playlists_pending = True
+            return
+        self._refresh_playlists_pending = False
+        self._offsets[category] = 0
+        self.action_more(category)
+
+    def _append_playlists(self, items: list[SearchResult]) -> None:
+        category = SearchCategory.PLAYLIST
+        existing = self._items[category]
+        seen = {item.uri or item for item in existing}
+        additions = []
+        for item in items:
+            identity = item.uri or item
+            if identity not in seen:
+                seen.add(identity)
+                additions.append(item)
+        existing.extend(additions)
+        self.playlist_rows.add_options(
+            self._option(item, category) for item in additions
+        )
+
     def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
         category = self.category
         if (
@@ -174,11 +201,16 @@ class Library(Vertical):
             return
         finally:
             self._loading.discard(category)
+            if category is SearchCategory.PLAYLIST and self._refresh_playlists_pending:
+                self.call_later(self.refresh_playlists)
 
         self._offsets[category] = page.next_offset
         start = len(self._items[category])
-        self._items[category].extend(page.items)
         rows = self.rows(category)
+        if category is SearchCategory.PLAYLIST:
+            self._append_playlists(page.items)
+        else:
+            self._items[category].extend(page.items)
         if isinstance(rows, TrackList):
             rows.append_tracks(
                 [
@@ -186,7 +218,7 @@ class Library(Vertical):
                     for index, item in enumerate(page.items, start)
                 ]
             )
-        else:
+        elif category is not SearchCategory.PLAYLIST:
             rows.add_options(self._option(item, category) for item in page.items)
         if not self._items[category]:
             status.update(f"No {label} on the loaded pages.")

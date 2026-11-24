@@ -10,6 +10,7 @@ from textual.widgets import Input, OptionList, Static
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback
 from spoti_cli.screens.browser import Browser
+from spoti_cli.screens.create_playlist import CreatePlaylist
 from spoti_cli.screens.playlist_picker import PlaylistPicker
 from spoti_cli.screens.remove_track import RemoveTrack
 from spoti_cli.screens.track_list import TrackList
@@ -534,3 +535,164 @@ async def test_playlist_removal_checks_edit_access(make_client, collaborator):
         else:
             with pytest.raises(PlaylistAccessDenied, match="playlists you can edit"):
                 await client.playlist_removal_snapshot(PLAYLIST.uri)
+
+
+async def open_create_dialog(app, pilot):
+    await pilot.press("ctrl+g", "tab", "tab", "c")
+    assert isinstance(app.screen, CreatePlaylist)
+    return app.screen
+
+
+async def test_create_playlist_cancel_and_empty_name(make_client):
+    def handler(request):
+        pytest.fail(f"Unexpected Spotify request: {request.method} {request.url.path}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = browser_app(make_client(http))
+        async with app.run_test() as pilot:
+            await pilot.press("ctrl+g", "c")
+            browser = app.screen
+            assert isinstance(browser, Browser)
+            field = browser.query_one("#search-query", Input)
+            assert field.value == "c"
+            await pilot.press("tab", "tab", "c")
+            dialog = app.screen
+            assert isinstance(dialog, CreatePlaylist)
+            name = dialog.query_one("#playlist-name", Input)
+            assert dialog.focused is name
+            assert dialog.query_one("#create-playlist-dialog").styles.border_top == (
+                "double",
+                Color.parse(ACTIVE_GREEN),
+            )
+            await pilot.press("space", "enter")
+            assert app.screen is dialog
+            assert (
+                str(dialog.query_one("#create-playlist-status", Static).render())
+                == "Enter a playlist name."
+            )
+            assert dialog.focused is name
+            await pilot.press("escape")
+            assert app.screen is browser
+            assert browser.focused is browser.query_one("#list-playlist", OptionList)
+            assert field.value == "c"
+
+
+async def test_create_playlist_refreshes_sidebar_and_prevents_duplicate_submit(
+    make_client,
+):
+    started = asyncio.Event()
+    finish = asyncio.Event()
+    calls = []
+    old = entry("old", "Old Playlist")
+    created = entry("new", "New Playlist")
+
+    async def handler(request):
+        if request.method == "POST":
+            assert request.url.path == "/v1/me/playlists"
+            calls.append(json.loads(request.content))
+            started.set()
+            await finish.wait()
+            return httpx.Response(201, json=created)
+        assert request.method == "GET" and request.url.path == "/v1/me/playlists"
+        calls.append("refresh")
+        return playlists([created, old] if started.is_set() else [old])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = make_client(http)
+        app = SpotiApp(
+            LivePlayback(), saved_items=client.get_saved_items, playlist_client=client
+        )
+        async with app.run_test(notifications=True) as pilot:
+            dialog = await open_create_dialog(app, pilot)
+            await app.workers.wait_for_complete()
+            dialog.query_one("#playlist-name", Input).value = " New Playlist "
+            dialog.query_one(
+                "#playlist-description", Input
+            ).value = " Test description "
+            await pilot.press("tab", "tab", "space", "tab", "enter")
+            await asyncio.wait_for(started.wait(), 2)
+            await pilot.press("enter", "enter", "escape")
+            assert app.screen is dialog
+            finish.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert isinstance(app.screen, Browser)
+            rows = app.screen.query_one("#list-playlist", OptionList)
+            assert app.screen.focused is rows
+            assert rows.highlighted == 0
+            assert [str(option.prompt).strip("> ") for option in rows.options] == [
+                "Old Playlist",
+                "New Playlist",
+            ]
+            assert "Created playlist" in str(app.screen.query_one("Toast").render())
+    assert calls == [
+        "refresh",
+        {"name": "New Playlist", "description": "Test description", "public": True},
+        "refresh",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("permission", "permission"),
+        ("scopes", "authorize"),
+        ("bad request", "(400)"),
+        ("rate limit", "2 seconds"),
+        ("timeout", "could not confirm"),
+    ],
+)
+async def test_create_playlist_reports_failures(make_client, failure, message):
+    requests = []
+
+    def handler(request):
+        assert request.method == "POST"
+        requests.append(json.loads(request.content))
+        if failure == "timeout":
+            raise httpx.ReadTimeout("timed out", request=request)
+        status = {"permission": 403, "bad request": 400, "rate limit": 429}[failure]
+        return httpx.Response(status, headers={"Retry-After": "2"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        scopes = (
+            SCOPE
+            if failure != "scopes"
+            else " ".join(set(SCOPE.split()) - set(PLAYLIST_EDIT_SCOPES))
+        )
+        app = browser_app(make_client(http, scopes=scopes))
+        async with app.run_test() as pilot:
+            dialog = await open_create_dialog(app, pilot)
+            dialog.query_one("#playlist-name", Input).value = "Private mix"
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert app.screen is dialog
+            assert message in str(
+                dialog.query_one("#create-playlist-status", Static).render()
+            )
+            if failure == "timeout":
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+            await pilot.press("escape")
+            assert isinstance(app.screen, Browser)
+    assert requests == (
+        []
+        if failure == "scopes"
+        else [{"name": "Private mix", "description": "", "public": False}]
+    )
+
+
+@pytest.mark.parametrize("public", [False, True])
+async def test_create_playlist_requires_only_the_selected_visibility_scope(
+    make_client, public
+):
+    def handler(request):
+        assert request.method == "POST"
+        assert json.loads(request.content)["public"] is public
+        return httpx.Response(201, json=entry("new", "New Playlist"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        scope = "playlist-modify-public" if public else "playlist-modify-private"
+        playlist = await make_client(http, scopes=scope).create_playlist(
+            "New Playlist", public=public
+        )
+        assert playlist.uri == "spotify:playlist:new"

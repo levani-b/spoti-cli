@@ -27,7 +27,7 @@ class PlaylistAccessDenied(SpotifyError):
 
 
 class PlaylistWriteUncertain(SpotifyError):
-    """Spotify may have appended the track before the request failed."""
+    """Spotify may have applied a playlist change before the request failed."""
 
 
 class RateLimited(SpotifyError):

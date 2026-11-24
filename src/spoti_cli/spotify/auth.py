@@ -27,7 +27,9 @@ PLAYLIST_SCOPE = "playlist-read-private"
 COLLABORATIVE_SCOPE = "playlist-read-collaborative"
 RECENT_SCOPE = "user-read-recently-played"
 LIBRARY_SCOPE = "user-library-read"
-PLAYLIST_EDIT_SCOPES = ("playlist-modify-public", "playlist-modify-private")
+PLAYLIST_PUBLIC_EDIT_SCOPE = "playlist-modify-public"
+PLAYLIST_PRIVATE_EDIT_SCOPE = "playlist-modify-private"
+PLAYLIST_EDIT_SCOPES = (PLAYLIST_PUBLIC_EDIT_SCOPE, PLAYLIST_PRIVATE_EDIT_SCOPE)
 SCOPE = " ".join(
     (
         READ_SCOPE,
@@ -237,15 +239,13 @@ class SpotifyAuth:
         read_library: bool = False,
         list_playlists: bool = False,
         read_recent: bool = False,
-        edit_playlists: bool = False,
+        playlist_edit_scopes: tuple[str, ...] = (),
     ) -> str:
         async with self._lock:
             tokens = self._tokens or self.store.load()
             if tokens is None:
                 raise SignInRequired("Connect your Spotify account.")
-            if edit_playlists and not set(PLAYLIST_EDIT_SCOPES).issubset(
-                tokens.scope.split()
-            ):
+            if not set(playlist_edit_scopes).issubset(tokens.scope.split()):
                 raise SignInRequired("Spotify needs permission to edit playlists.")
             if read_recent and RECENT_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
@@ -275,9 +275,7 @@ class SpotifyAuth:
                 tokens.refresh_token,
                 tokens.scope,
             )
-            if edit_playlists and not set(PLAYLIST_EDIT_SCOPES).issubset(
-                tokens.scope.split()
-            ):
+            if not set(playlist_edit_scopes).issubset(tokens.scope.split()):
                 raise SignInRequired("Spotify needs permission to edit playlists.")
             if read_recent and RECENT_SCOPE not in tokens.scope.split():
                 raise SignInRequired(

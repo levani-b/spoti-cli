@@ -11,7 +11,8 @@ from textual.widgets.option_list import Option
 
 from ..playback import LivePlayback, PlaybackCommand
 from ..spotify.errors import SignInRequired, SpotifyError
-from ..spotify.search import SearchCategory
+from ..spotify.search import SearchCategory, SearchResult
+from .create_playlist import CreatePlaylist
 from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
 from .mini_player import MiniPlayer, format_time
 from .now_playing import PLAYBACK_BINDINGS
@@ -38,6 +39,7 @@ class Browser(Screen[None]):
         Binding("m", "more", "More / Retry"),
         Binding("a", "add_to_playlist", "Add to playlist / Albums"),
         Binding("P", "play_playlist", "Play playlist"),
+        Binding("c", "create_playlist", "Create playlist"),
         Binding("d", "remove_from_playlist", "Remove from playlist"),
         *(
             Binding(
@@ -369,6 +371,11 @@ class Browser(Screen[None]):
         self.search.action_play_playlist()
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "create_playlist":
+            return (
+                self.focused is self.library.playlist_rows
+                and self.app.playlist_client is not None
+            )
         if action == "remove_from_playlist":
             return (
                 self.app.playlist_client is not None
@@ -430,6 +437,21 @@ class Browser(Screen[None]):
                 self.search.refresh_open_playlist(playlist_uri)
 
         self.app.push_screen(PlaylistPicker(client, uri), restore_focus)
+
+    def action_create_playlist(self) -> None:
+        client = self.app.playlist_client
+        if client is None or self.focused is not self.library.playlist_rows:
+            return
+
+        def finish(playlist: SearchResult | None) -> None:
+            self.library.playlist_rows.focus(scroll_visible=False)
+            if playlist is not None:
+                self.notify(
+                    f"Created playlist: {playlist.name}", timeout=2, markup=False
+                )
+                self.library.refresh_playlists(playlist)
+
+        self.app.push_screen(CreatePlaylist(client), finish)
 
     def action_remove_from_playlist(self) -> None:
         if self._preparing_removal:
