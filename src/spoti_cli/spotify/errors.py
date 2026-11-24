@@ -30,6 +30,10 @@ class PlaylistWriteUncertain(SpotifyError):
     """Spotify may have applied a playlist change before the request failed."""
 
 
+class LibraryWriteUncertain(SpotifyError):
+    """Spotify may have changed whether the song is saved."""
+
+
 class RateLimited(SpotifyError):
     def __init__(
         self,

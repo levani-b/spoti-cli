@@ -57,6 +57,7 @@ class TrackOption(Option):
 class PlayingRows(OptionList):
     render_cursor_marker = False
     _playing_uri: str | None = None
+    saved_tracks: dict[str, bool] | None = None
 
     def show_playing(self, uri: str | None) -> None:
         if self._playing_uri != uri:
@@ -76,6 +77,20 @@ class PlayingRows(OptionList):
         ):
             strip = Strip.join(
                 (Strip([Segment(">", next(iter(strip)).style)], 1), strip.crop(1))
+            )
+        if (
+            self.saved_tracks is not None
+            and isinstance(option, TrackOption)
+            and option.uri in self.saved_tracks
+            and strip.cell_length >= 2
+        ):
+            heart = "♥" if self.saved_tracks[option.uri] else "♡"
+            strip = Strip.join(
+                (
+                    strip.crop(0, 1),
+                    Strip([Segment(heart, next(iter(strip)).style)], 1),
+                    strip.crop(2),
+                )
             )
         if (
             self._playing_uri
@@ -138,16 +153,20 @@ class TrackList(PagedOptionList):
 
     def remove_track(self, index: int) -> None:
         scroll_y = self.scroll_y
+        selected = self.highlighted
         self.tracks.pop(index)
         for position in range(index, len(self.tracks)):
             track = self.tracks[position]
             self.tracks[position] = replace(track, position=track.position - 1)
         self.remove_option_at_index(index)
-        self.highlighted = min(
-            (i for i, option in enumerate(self.options) if not option.disabled),
-            key=lambda i: (abs(i - index + (i >= index)), i < index),
-            default=None,
-        )
+        if selected is not None and selected != index:
+            self.highlighted = selected - (selected > index)
+        else:
+            self.highlighted = min(
+                (i for i, option in enumerate(self.options) if not option.disabled),
+                key=lambda i: (abs(i - index + (i >= index)), i < index),
+                default=None,
+            )
         if self.highlighted is not None:
             scroll_y = min(scroll_y, self.highlighted)
         self.scroll_to(y=scroll_y, animate=False, immediate=True)

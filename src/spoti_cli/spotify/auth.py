@@ -27,6 +27,7 @@ PLAYLIST_SCOPE = "playlist-read-private"
 COLLABORATIVE_SCOPE = "playlist-read-collaborative"
 RECENT_SCOPE = "user-read-recently-played"
 LIBRARY_SCOPE = "user-library-read"
+LIBRARY_MODIFY_SCOPE = "user-library-modify"
 PLAYLIST_PUBLIC_EDIT_SCOPE = "playlist-modify-public"
 PLAYLIST_PRIVATE_EDIT_SCOPE = "playlist-modify-private"
 PLAYLIST_EDIT_SCOPES = (PLAYLIST_PUBLIC_EDIT_SCOPE, PLAYLIST_PRIVATE_EDIT_SCOPE)
@@ -36,6 +37,7 @@ SCOPE = " ".join(
         MODIFY_SCOPE,
         PLAYLIST_SCOPE,
         LIBRARY_SCOPE,
+        LIBRARY_MODIFY_SCOPE,
         COLLABORATIVE_SCOPE,
         RECENT_SCOPE,
         *PLAYLIST_EDIT_SCOPES,
@@ -237,6 +239,7 @@ class SpotifyAuth:
         modify: bool = False,
         read_playlist: bool = False,
         read_library: bool = False,
+        modify_library: bool = False,
         list_playlists: bool = False,
         read_recent: bool = False,
         playlist_edit_scopes: tuple[str, ...] = (),
@@ -263,6 +266,10 @@ class SpotifyAuth:
                 raise SignInRequired(
                     "Spotify needs permission to read playlist tracks."
                 )
+            if modify_library and LIBRARY_MODIFY_SCOPE not in tokens.scope.split():
+                raise SignInRequired(
+                    "Spotify needs permission to save or remove songs."
+                )
             if read_library and LIBRARY_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
                     "Spotify needs permission to read your saved library."
@@ -286,6 +293,10 @@ class SpotifyAuth:
             if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
                     "Spotify needs permission to read playlist tracks."
+                )
+            if modify_library and LIBRARY_MODIFY_SCOPE not in tokens.scope.split():
+                raise SignInRequired(
+                    "Spotify needs permission to save or remove songs."
                 )
             if read_library and LIBRARY_SCOPE not in tokens.scope.split():
                 raise SignInRequired(

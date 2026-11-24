@@ -1,3 +1,6 @@
+from asyncio import Lock
+from time import monotonic
+
 from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -10,7 +13,7 @@ from textual.widgets import Input, OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
 from ..playback import LivePlayback, PlaybackCommand
-from ..spotify.errors import SignInRequired, SpotifyError
+from ..spotify.errors import LibraryWriteUncertain, SignInRequired, SpotifyError
 from ..spotify.search import SearchCategory, SearchResult
 from .create_playlist import CreatePlaylist
 from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
@@ -41,6 +44,7 @@ class Browser(Screen[None]):
         Binding("P", "play_playlist", "Play playlist"),
         Binding("c", "create_playlist", "Create playlist"),
         Binding("d", "remove_from_playlist", "Remove song"),
+        Binding("f", "toggle_like", "Like / Unlike song"),
         Binding("D", "remove_open_playlist", "Remove playlist from library"),
         Binding("up", "focus_playlist_header", show=False, priority=True),
         Binding("down", "focus_playlist_tracks", show=False, priority=True),
@@ -73,6 +77,13 @@ class Browser(Screen[None]):
         self._query_timer: Timer | None = None
         self._progress: tuple[int, int] | None = None
         self._playing_uri: str | None = None
+        self._saved: dict[str, bool] = {}
+        self._saved_uncertain: set[str] = set()
+        self._saved_lock = Lock()
+        self._saved_check_running = False
+        self._saved_check_after = 0.0
+        self._like_pending: set[str] = set()
+        self._last_like: tuple[str, float] | None = None
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="browser-body"):
@@ -114,13 +125,16 @@ class Browser(Screen[None]):
                 )
                 yield Static("— / —", id="browser-time")
             yield Static(
-                "[Ctrl+G] Now Playing  [Tab] Focus  [F6] Pane  [a] Add  [m] More  [Esc] Back",
+                "[Ctrl+G] Player  [Tab] Focus  [F6] Pane  [f] Like  [a] Add  [m] More  [Esc] Back",
                 id="browser-keys",
                 markup=False,
             )
 
     def on_mount(self) -> None:
         self.library.display = False
+        if self.app.likes_client is not None:
+            for rows in self.query(PlayingRows):
+                rows.saved_tracks = self._saved
         self.watch(self, "focused", self._highlight_focus, init=False)
         self.query_one("#search-query", Input).focus()
         self._sync_player()
@@ -451,6 +465,10 @@ class Browser(Screen[None]):
             )
         if action == "remove_open_playlist":
             return self._playlist_removal_target() is not None
+        if action == "toggle_like":
+            return (
+                self.app.likes_client is not None and self._selected_track() is not None
+            )
         if action == "remove_from_playlist":
             return (
                 self.app.playlist_client is not None
@@ -493,6 +511,98 @@ class Browser(Screen[None]):
         if isinstance(option, TrackOption) and not option.disabled:
             return option.uri
         return None
+
+    def _refresh_like_indicators(self) -> None:
+        for rows in self.query(PlayingRows):
+            rows.refresh()
+
+    def _check_visible_likes(self) -> None:
+        if self.app.likes_client is None or self._saved_check_running:
+            return
+        rows = self._content_target()
+        if not isinstance(rows, PlayingRows) or not rows.size.height:
+            return
+        top = int(rows.scroll_y)
+        uris = [
+            option.uri
+            for option in rows.options[top : top + rows.size.height]
+            if isinstance(option, TrackOption)
+            and not option.disabled
+            and option.uri
+            and option.uri not in self._saved
+            and option.uri not in self._like_pending
+        ]
+        if not uris:
+            return
+        if rows.id == "list-track":
+            self._saved.update(dict.fromkeys(uris, True))
+            self._refresh_like_indicators()
+        elif monotonic() >= self._saved_check_after:
+            self._saved_check_running = True
+            self._load_saved_status(list(dict.fromkeys(uris)))
+
+    @work
+    async def _load_saved_status(self, uris: list[str]) -> None:
+        try:
+            async with self._saved_lock:
+                missing = [uri for uri in uris if uri not in self._saved]
+                if missing:
+                    self._saved.update(
+                        await self.app.likes_client.check_saved_tracks(missing)
+                    )
+                    self._refresh_like_indicators()
+        except SpotifyError:
+            self._saved_check_after = monotonic() + 30
+        finally:
+            self._saved_check_running = False
+
+    def action_toggle_like(self) -> None:
+        uri = self._selected_track()
+        if uri is None or self.app.likes_client is None or uri in self._like_pending:
+            return
+        now = monotonic()
+        if (
+            self._last_like is not None
+            and self._last_like[0] == uri
+            and now < self._last_like[1]
+        ):
+            return
+        self._like_pending.add(uri)
+        self._toggle_like(uri, self.focused.id == "list-track")
+
+    @work
+    async def _toggle_like(self, uri: str, from_liked_songs: bool) -> None:
+        try:
+            async with self._saved_lock:
+                if uri in self._saved_uncertain or (
+                    uri not in self._saved and not from_liked_songs
+                ):
+                    self._saved.update(
+                        await self.app.likes_client.check_saved_tracks([uri])
+                    )
+                    self._saved_uncertain.discard(uri)
+                    self._refresh_like_indicators()
+                saved = not self._saved.get(uri, from_liked_songs)
+                await self.app.likes_client.set_track_saved(uri, saved)
+                self._saved[uri] = saved
+                self.library.saved_track_changed(uri, saved)
+                self._refresh_like_indicators()
+                self._highlight_focus()
+                self.notify(
+                    "Saved to Liked Songs." if saved else "Removed from Liked Songs.",
+                    timeout=2,
+                )
+        except SpotifyError as error:
+            if isinstance(error, LibraryWriteUncertain):
+                self._saved_uncertain.add(uri)
+            message = str(error)
+            if isinstance(error, SignInRequired):
+                self.playback.needs_sign_in = True
+                message += " Return to Now Playing and press r to authorize."
+            self.notify(message, severity="warning", timeout=3, markup=False)
+        finally:
+            self._like_pending.discard(uri)
+            self._last_like = (uri, monotonic() + 0.25)
 
     def action_add_to_playlist(self) -> None:
         if self._browsing_artist():
@@ -641,6 +751,7 @@ class Browser(Screen[None]):
         if self.app.screen_stack[-1:] != [self]:
             return
         self.query_one(MiniPlayer).sync()
+        self._check_visible_likes()
         position = int(self.playback.position)
         track = self.playback.track
         uri = track.uri if track else None

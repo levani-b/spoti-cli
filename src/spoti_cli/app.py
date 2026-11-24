@@ -36,6 +36,7 @@ class SpotiApp(App[None]):
         *,
         desktop_startup: Callable[[], Awaitable[str | None]] | None = None,
         playlist_client: SpotifyClient | None = None,
+        likes_client: SpotifyClient | None = None,
     ) -> None:
         super().__init__(ansi_color=True)
         self.playback = playback if playback is not None else FakePlayback()
@@ -45,6 +46,7 @@ class SpotiApp(App[None]):
         self.saved_items = saved_items
         self.desktop_startup = desktop_startup
         self.playlist_client = playlist_client
+        self.likes_client = likes_client
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
         return {**super().get_theme_variable_defaults(), "active-green": ACTIVE_GREEN}
@@ -116,4 +118,5 @@ async def run_live() -> None:
             saved_items,
             desktop_startup=lambda: start_desktop(discover_computers, desktop),
             playlist_client=client,
+            likes_client=client,
         ).run_async()

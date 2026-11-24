@@ -22,6 +22,7 @@ from .auth import (
 from .desktop import STARTUP_DISCOVERY_WINDOW, DesktopDiscovery
 from .errors import (
     DeviceDiscoveryUnavailable,
+    LibraryWriteUncertain,
     NoActiveDevice,
     PlaybackNotFound,
     PlaybackUncertain,
@@ -53,7 +54,10 @@ CREATION_UNCERTAIN = (
     "Spotify could not confirm playlist creation. Check Spotify before trying again."
 )
 MY_PLAYLISTS_URL = "https://api.spotify.com/v1/me/playlists"
-REMOVE_FROM_LIBRARY_URL = "https://api.spotify.com/v1/me/library"
+LIBRARY_URL = "https://api.spotify.com/v1/me/library"
+LIBRARY_CONTAINS_URL = f"{LIBRARY_URL}/contains"
+LIKE_UNCERTAIN = "Spotify could not confirm the change to Liked Songs."
+LIBRARY_CHECK_LIMIT = 40
 REMOVAL_UNCERTAIN = "Spotify could not confirm removal from your library. Check Spotify before trying again."
 PROFILE_URL = "https://api.spotify.com/v1/me"
 RECENT_URL = "https://api.spotify.com/v1/me/player/recently-played"
@@ -231,6 +235,46 @@ class SpotifyClient:
             next_offset,
         )
 
+    @staticmethod
+    def _validate_track_uris(uris: list[str]) -> None:
+        prefix = "spotify:track:"
+        for uri in uris:
+            identifier = uri.removeprefix(prefix)
+            if not uri.startswith(prefix) or not (
+                identifier.isascii() and identifier.isalnum()
+            ):
+                raise SpotifyError("Spotify did not provide a usable track URI.")
+
+    async def check_saved_tracks(self, uris: list[str]) -> dict[str, bool]:
+        self._validate_track_uris(uris)
+        saved = {}
+        for offset in range(0, len(uris), LIBRARY_CHECK_LIMIT):
+            batch = uris[offset : offset + LIBRARY_CHECK_LIMIT]
+            response = await self._api_request(
+                "GET", LIBRARY_CONTAINS_URL, {"uris": ",".join(batch)}
+            )
+            try:
+                flags = response.json()
+                if not isinstance(flags, list) or not all(
+                    type(flag) is bool for flag in flags
+                ):
+                    raise ValueError
+                saved.update(zip(batch, flags, strict=True))
+            except ValueError:
+                raise SpotifyError(
+                    "Spotify returned invalid saved track information."
+                ) from None
+        return saved
+
+    async def set_track_saved(self, uri: str, saved: bool) -> None:
+        self._validate_track_uris([uri])
+        await self._api_request(
+            "PUT" if saved else "DELETE",
+            LIBRARY_URL,
+            {"uris": uri},
+            modify_library=True,
+        )
+
     async def get_playlist_owner_id(self) -> str:
         return (await self._get_playlist_profile(edit=True))[0]
 
@@ -321,9 +365,7 @@ class SpotifyClient:
     async def remove_playlist_from_library(self, playlist_uri: str) -> None:
         if self._playlist_items_url(playlist_uri) is None:
             raise PlaylistAccessDenied("This Spotify playlist is unavailable.")
-        await self._api_request(
-            "DELETE", REMOVE_FROM_LIBRARY_URL, {"uris": playlist_uri}
-        )
+        await self._api_request("DELETE", LIBRARY_URL, {"uris": playlist_uri})
 
     async def playlist_removal_snapshot(self, uri: str) -> str:
         url = self._playlist_items_url(uri)
@@ -617,11 +659,14 @@ class SpotifyClient:
         body: dict[str, object] | None = None,
         *,
         edit_profile: bool = False,
+        modify_library: bool = False,
     ) -> httpx.Response:
         if (remaining := self._retry_at - monotonic()) > 0:
             raise RateLimited(remaining, self._rate_limit_message)
         create_playlist = method == "POST" and url == MY_PLAYLISTS_URL
-        remove_from_library = method == "DELETE" and url == REMOVE_FROM_LIBRARY_URL
+        remove_from_library = (
+            method == "DELETE" and url == LIBRARY_URL and not modify_library
+        )
         playlist_write = (
             create_playlist
             or remove_from_library
@@ -636,16 +681,17 @@ class SpotifyClient:
             )
         if remove_from_library:
             edit_scopes = (PLAYLIST_PUBLIC_EDIT_SCOPE,)
-        modify = method != "GET" and not playlist_write
+        modify = method != "GET" and not playlist_write and not modify_library
         read_playlist = method == "GET" and url.startswith(PLAYLISTS_URL)
         list_playlists = method == "GET" and url == MY_PLAYLISTS_URL
-        read_library = (
+        read_library = url == LIBRARY_CONTAINS_URL or (
             method == "GET" and url in SAVED_URLS.values() and not list_playlists
         )
         token = await self.auth.access_token(
             modify=modify,
             read_playlist=read_playlist,
             read_library=read_library,
+            modify_library=modify_library,
             list_playlists=list_playlists,
             read_recent=url == RECENT_URL,
             playlist_edit_scopes=edit_scopes,
@@ -657,6 +703,7 @@ class SpotifyClient:
                 modify=modify,
                 read_playlist=read_playlist,
                 read_library=read_library,
+                modify_library=modify_library,
                 list_playlists=list_playlists,
                 read_recent=url == RECENT_URL,
                 playlist_edit_scopes=edit_scopes,
@@ -684,6 +731,33 @@ class SpotifyClient:
             self._retry_at = monotonic() + error.retry_after
             self._rate_limit_message = str(error)
             raise error
+        if modify_library:
+            if response.status_code >= 500:
+                raise LibraryWriteUncertain(LIKE_UNCERTAIN)
+            if response.status_code == 403:
+                if (
+                    "insufficient_scope"
+                    in response.headers.get("WWW-Authenticate", "").lower()
+                ):
+                    raise SignInRequired(
+                        "Spotify needs permission to save or remove songs."
+                    )
+                raise SpotifyError("Spotify denied changing your Liked Songs.")
+            raise SpotifyError(
+                f"Spotify could not update Liked Songs ({response.status_code})."
+            )
+        if url == LIBRARY_CONTAINS_URL:
+            if (
+                response.status_code == 403
+                and "insufficient_scope"
+                in response.headers.get("WWW-Authenticate", "").lower()
+            ):
+                raise SignInRequired(
+                    "Spotify needs permission to read your saved library."
+                )
+            raise SpotifyError(
+                f"Spotify could not check saved songs ({response.status_code})."
+            )
         if playlist_write:
             if (
                 response.status_code == 403
@@ -872,7 +946,17 @@ class SpotifyClient:
                 ) from None
             if method == "POST" and url == MY_PLAYLISTS_URL:
                 raise PlaylistWriteUncertain(CREATION_UNCERTAIN) from None
-            if method == "DELETE" and url == REMOVE_FROM_LIBRARY_URL:
+            if (
+                url == LIBRARY_URL
+                and params
+                and str(params.get("uris", "")).startswith("spotify:track:")
+            ):
+                raise LibraryWriteUncertain(LIKE_UNCERTAIN) from None
+            if url == LIBRARY_CONTAINS_URL:
+                raise SpotifyError(
+                    "Cannot reach Spotify to check saved songs."
+                ) from None
+            if method == "DELETE" and url == LIBRARY_URL:
                 raise PlaylistWriteUncertain(REMOVAL_UNCERTAIN) from None
             if method == "DELETE" and url.startswith(PLAYLISTS_URL):
                 raise PlaylistWriteUncertain(

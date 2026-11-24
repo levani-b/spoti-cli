@@ -1,0 +1,220 @@
+import asyncio
+from time import time
+
+import httpx
+import pytest
+from textual.widgets import Input, OptionList
+
+from spoti_cli.app import SpotiApp
+from spoti_cli.playback import LivePlayback, PlaybackSnapshot, Track
+from spoti_cli.screens.browser import Browser
+from spoti_cli.screens.track_list import PLAYING_STYLE
+from spoti_cli.spotify.auth import (
+    LIBRARY_MODIFY_SCOPE,
+    SCOPE,
+    SpotifyAuth,
+    Tokens,
+    TokenStore,
+)
+from spoti_cli.spotify.client import SpotifyClient
+from spoti_cli.spotify.search import (
+    ContextTrack,
+    LibraryPage,
+    SearchCategory,
+    SearchResult,
+    TrackPage,
+)
+
+SONG = SearchResult("Example Song", "Artist", "spotify:track:example")
+ALBUM = SearchResult("Example Album", "Artist", "spotify:album:example")
+PLAYLIST = SearchResult("Example Playlist", "Owner", "spotify:playlist:example")
+
+
+def make_app(tmp_path, http, saved, *, scopes=SCOPE):
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, scopes))
+    client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+
+    async def search(query, category):
+        return [ALBUM if category is SearchCategory.ALBUM else SONG]
+
+    async def browse(uri, offset):
+        return TrackPage([ContextTrack(0, SONG, 120000)], None, 1)
+
+    async def library(category, offset):
+        entries = {
+            SearchCategory.TRACK: [SONG] if SONG.uri in saved else [],
+            SearchCategory.PLAYLIST: [PLAYLIST],
+            SearchCategory.RECENT: [SONG],
+        }.get(category, [])
+        return LibraryPage(entries, None)
+
+    async def playback():
+        return PlaybackSnapshot(Track(SONG.name, "Artist", 120, uri=SONG.uri), 0, True)
+
+    async def reject_playback(*args):
+        pytest.fail("Liking songs must leave playback alone")
+
+    return SpotiApp(
+        LivePlayback(playback, send=reject_playback),
+        search,
+        browse,
+        saved_items=library,
+        likes_client=client,
+    )
+
+
+async def open_track_rows(app, pilot, source):
+    await pilot.press("ctrl+g")
+    await app.workers.wait_for_complete()
+    browser = app.screen
+    assert isinstance(browser, Browser)
+
+    if source in ("search", "album"):
+        browser.query_one("#search-query", Input).value = "example"
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        if source == "album":
+            await pilot.press("tab", "3")
+            await app.workers.wait_for_complete()
+            browser.query_one("#search-results", OptionList).focus()
+            await pilot.press("enter")
+        rows_id = "detail-tracks" if source == "album" else "search-results"
+    elif source == "playlist":
+        await pilot.press("tab", "tab", "enter")
+        rows_id = "detail-tracks"
+    else:
+        await pilot.press("tab", "end" if source == "recent" else "home", "enter")
+        rows_id = "list-recent" if source == "recent" else "list-track"
+
+    await app.workers.wait_for_complete()
+    rows = browser.query_one(f"#{rows_id}", OptionList)
+    assert rows.option_count == 1
+    rows.focus()
+    await pilot.pause(0.3)
+    await app.workers.wait_for_complete()
+    return browser, rows
+
+
+@pytest.mark.parametrize("source", ["album", "playlist", "recent"])
+async def test_like_uses_selected_track_and_updates_heart(tmp_path, source):
+    saved = {SONG.uri} if source == "playlist" else set()
+    requests = []
+
+    def handler(request):
+        requests.append((request.method, request.url.path))
+        assert request.url.params["uris"] == SONG.uri
+        if request.method == "GET":
+            assert request.url.path == "/v1/me/library/contains"
+            return httpx.Response(200, json=[SONG.uri in saved])
+        assert request.url.path == "/v1/me/library"
+        if request.method == "PUT":
+            saved.add(SONG.uri)
+        else:
+            assert request.method == "DELETE"
+            saved.remove(SONG.uri)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = make_app(tmp_path, http, saved)
+        async with app.run_test() as pilot:
+            _, rows = await open_track_rows(app, pilot, source)
+            assert ("♥" if source == "playlist" else "♡") in rows.render_line(0).text
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+            assert ("♡" if source == "playlist" else "♥") in rows.render_line(0).text
+            assert any(
+                segment.style and segment.style.color == PLAYING_STYLE.color
+                for segment in rows.render_line(0)
+            )
+    assert requests == [
+        ("GET", "/v1/me/library/contains"),
+        ("DELETE" if source == "playlist" else "PUT", "/v1/me/library"),
+    ]
+
+
+async def test_like_syncs_with_liked_songs_and_ignores_rapid_presses(tmp_path):
+    saved = set()
+    writes = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(request):
+        assert request.url.params["uris"] == SONG.uri
+        if request.method == "GET":
+            return httpx.Response(200, json=[SONG.uri in saved])
+        writes.append(request.method)
+        if request.method == "PUT":
+            started.set()
+            await release.wait()
+            saved.add(SONG.uri)
+        else:
+            assert request.method == "DELETE"
+            saved.remove(SONG.uri)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = make_app(tmp_path, http, saved)
+        async with app.run_test(notifications=True) as pilot:
+            browser, results = await open_track_rows(app, pilot, "search")
+            await pilot.press("shift+tab", "shift+tab", "enter")
+            await app.workers.wait_for_complete()
+            liked = browser.query_one("#list-track", OptionList)
+            assert liked.option_count == 0
+            await pilot.press("slash", "enter")
+            await app.workers.wait_for_complete()
+            results.focus()
+            await pilot.press("f")
+            await asyncio.wait_for(started.wait(), timeout=2)
+            await pilot.press("f", "f")
+            assert writes == ["PUT"]
+            assert "♡" in results.render_line(0).text
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert "♥" in results.render_line(0).text
+            assert "Saved to Liked Songs" in str(browser.query_one("Toast").render())
+
+            await pilot.press("shift+tab", "shift+tab", "enter")
+            await app.workers.wait_for_complete()
+            assert liked.option_count == 1
+            assert "♥" in liked.render_line(0).text
+            liked.focus()
+            await pilot.pause(0.3)
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+            assert liked.option_count == 0
+            assert browser.focused is browser.query_one("#browser-sections")
+            assert "♡" in results.render_line(0).text
+            assert writes == ["PUT", "DELETE"]
+
+
+@pytest.mark.parametrize("missing_scope", [False, True])
+async def test_like_failure_keeps_heart_and_input_receives_f(tmp_path, missing_scope):
+    writes = []
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json=[False])
+        writes.append(request.method)
+        return httpx.Response(403)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        scopes = (
+            " ".join(scope for scope in SCOPE.split() if scope != LIBRARY_MODIFY_SCOPE)
+            if missing_scope
+            else SCOPE
+        )
+        app = make_app(tmp_path, http, set(), scopes=scopes)
+        async with app.run_test(notifications=True) as pilot:
+            browser, rows = await open_track_rows(app, pilot, "search")
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            message = str(browser.query_one("Toast").render())
+            assert ("authorize" if missing_scope else "denied") in message
+            assert "♡" in rows.render_line(0).text
+            await pilot.press("slash", "f")
+            assert browser.focused is browser.query_one("#search-query", Input)
+            assert browser.focused.value == "f"
+    assert writes == ([] if missing_scope else ["PUT"])
