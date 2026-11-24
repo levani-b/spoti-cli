@@ -97,7 +97,7 @@ async def open_track_rows(app, pilot, source):
 
 
 @pytest.mark.parametrize("source", ["album", "playlist", "recent"])
-async def test_like_uses_selected_track_and_updates_heart(tmp_path, source):
+async def test_like_uses_selected_track_without_rendering_hearts(tmp_path, source):
     saved = {SONG.uri} if source == "playlist" else set()
     requests = []
 
@@ -119,10 +119,13 @@ async def test_like_uses_selected_track_and_updates_heart(tmp_path, source):
         app = make_app(tmp_path, http, saved)
         async with app.run_test() as pilot:
             _, rows = await open_track_rows(app, pilot, source)
-            assert ("♥" if source == "playlist" else "♡") in rows.render_line(0).text
+            before = rows.render_line(0).text
+            assert before.startswith("> Example Song")
+            assert "♥" not in before and "♡" not in before
+            assert requests == []
             await pilot.press("f")
             await app.workers.wait_for_complete()
-            assert ("♡" if source == "playlist" else "♥") in rows.render_line(0).text
+            assert rows.render_line(0).text == before
             assert any(
                 segment.style and segment.style.color == PLAYING_STYLE.color
                 for segment in rows.render_line(0)
@@ -168,29 +171,34 @@ async def test_like_syncs_with_liked_songs_and_ignores_rapid_presses(tmp_path):
             await asyncio.wait_for(started.wait(), timeout=2)
             await pilot.press("f", "f")
             assert writes == ["PUT"]
-            assert "♡" in results.render_line(0).text
+            assert results.render_line(0).text.startswith("> Example Song")
             release.set()
             await app.workers.wait_for_complete()
             await pilot.pause()
-            assert "♥" in results.render_line(0).text
+            assert results.render_line(0).text.startswith("> Example Song")
             assert "Saved to Liked Songs" in str(browser.query_one("Toast").render())
 
             await pilot.press("shift+tab", "shift+tab", "enter")
             await app.workers.wait_for_complete()
             assert liked.option_count == 1
-            assert "♥" in liked.render_line(0).text
+            assert liked.render_line(0).text.startswith("> Example Song")
             liked.focus()
             await pilot.pause(0.3)
             await pilot.press("f")
             await app.workers.wait_for_complete()
             assert liked.option_count == 0
             assert browser.focused is browser.query_one("#browser-sections")
-            assert "♡" in results.render_line(0).text
+            assert results.render_line(0).text.startswith("> Example Song")
             assert writes == ["PUT", "DELETE"]
+            await pilot.pause()
+            assert any(
+                "Removed from Liked Songs" in str(toast.render())
+                for toast in browser.query("Toast")
+            )
 
 
 @pytest.mark.parametrize("missing_scope", [False, True])
-async def test_like_failure_keeps_heart_and_input_receives_f(tmp_path, missing_scope):
+async def test_like_failure_and_input_receives_f(tmp_path, missing_scope):
     writes = []
 
     def handler(request):
@@ -213,7 +221,7 @@ async def test_like_failure_keeps_heart_and_input_receives_f(tmp_path, missing_s
             await pilot.pause()
             message = str(browser.query_one("Toast").render())
             assert ("authorize" if missing_scope else "denied") in message
-            assert "♡" in rows.render_line(0).text
+            assert rows.render_line(0).text.startswith("> Example Song")
             await pilot.press("slash", "f")
             assert browser.focused is browser.query_one("#search-query", Input)
             assert browser.focused.value == "f"
