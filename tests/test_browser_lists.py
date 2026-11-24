@@ -126,7 +126,7 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         )
         rows.scroll_end(animate=False)
         await asyncio.wait_for(started.wait(), timeout=2)
-        await pilot.press("end")
+        await pilot.press("f6", "end")
         y = rows.scroll_offset.y
         assert (
             app.screen.query_one("#detail-status", Static).render().plain
@@ -227,7 +227,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
                 segment.style and segment.style.color == PLAYING_STYLE.color
                 for segment in rows.render_line(1)
             )
-            await pilot.press("down", "enter")
+            await pilot.press("f6", "down", "enter")
             await app.workers.wait_for_complete()
             assert rows.highlighted == 1
             assert rows.render_line(1).text.startswith("> History Song")

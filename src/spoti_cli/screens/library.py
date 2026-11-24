@@ -121,7 +121,6 @@ class Library(Vertical):
         self.category = category
         for section in CATEGORIES:
             self.query_one(f"#saved-{section}").display = section is category
-        self.rows(category).focus()
         if category not in self._visited:
             self.action_more()
 

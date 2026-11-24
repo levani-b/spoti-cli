@@ -5,6 +5,7 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
+from textual.message import Message
 from textual.widgets import Input, OptionList, Static, Tab, Tabs
 from textual.widgets.option_list import Option
 
@@ -38,11 +39,11 @@ CATEGORIES = (
 
 
 class Search(Vertical):
+    class ContentChanged(Message):
+        pass
+
     BINDINGS = [
-        Binding("P", "play_playlist", "Play playlist"),
         Binding("m", "more_tracks", "Load more / retry"),
-        Binding("a", "release_group('album')", "Albums"),
-        Binding("s", "release_group('single')", "Singles"),
     ]
 
     def __init__(
@@ -120,8 +121,6 @@ class Search(Vertical):
             )
         if action == "more_tracks":
             return self.has_class("browse-artist") or self._track_page_failed
-        if action == "release_group":
-            return self.has_class("browse-artist")
         return True
 
     def action_category(self, category: str) -> None:
@@ -146,6 +145,7 @@ class Search(Vertical):
             self.workers.cancel_group(self, "context-tracks")
             self.remove_class("browse-tracks")
             self._show_artist(self._artist)
+            self.focus_target().focus()
         elif self.has_class("show-detail") and not self.external_detail:
             self._close_detail()
             self.query_one("#search-results", OptionList).focus()
@@ -184,6 +184,7 @@ class Search(Vertical):
         self._results = []
         self._marked_results.pop("search-results", None)
         self.query_one("#search-results", OptionList).clear_options()
+        self.post_message(self.ContentChanged())
         self._search(self.last_query, self.category, self._search_id)
 
     @work(exclusive=True, group="search")
@@ -218,7 +219,9 @@ class Search(Vertical):
         self._results = matches
         results = self.query_one("#search-results", OptionList)
         results.add_options(
-            TrackOption(self._result_prompt(result), result.uri)
+            TrackOption(
+                self._result_prompt(result), result.uri, disabled=not result.uri
+            )
             if category is SearchCategory.TRACK
             else Option(self._result_prompt(result))
             for result in matches
@@ -310,15 +313,13 @@ class Search(Vertical):
             self.query_one("#detail-status", Static).update("Track list unavailable.")
         else:
             self.action_more_tracks()
-        self.focus_target().focus()
+        self.post_message(self.ContentChanged())
 
-    def focus_target(self) -> OptionList | VerticalScroll:
+    def focus_target(self) -> OptionList:
         if self.has_class("browse-artist"):
             return self.query_one("#artist-releases", OptionList)
         if self.has_class("browse-tracks"):
             return self.query_one(TrackList)
-        if self.has_class("show-detail"):
-            return self.query_one("#detail-info", VerticalScroll)
         return self.query_one("#search-results", OptionList)
 
     def _show_metadata(self, result: SearchResult, category: SearchCategory) -> None:
@@ -367,7 +368,7 @@ class Search(Vertical):
         self.query_one("#detail-shortcuts", Static).update(
             "[↑/↓] Select  [Enter] Open  [m] More/Retry  [Esc] Back"
         )
-        self.focus_target().focus()
+        self.post_message(self.ContentChanged())
 
     def action_release_group(self, group: str) -> None:
         selected = ReleaseGroup(group)
@@ -384,6 +385,7 @@ class Search(Vertical):
         self._loading_releases = False
         self._marked_results.pop("artist-releases", None)
         self.query_one("#artist-releases", OptionList).clear_options()
+        self.post_message(self.ContentChanged())
         self.query_one("#release-groups", Static).update(
             Text.assemble(
                 ("[a] Albums", "bold" if group is ReleaseGroup.ALBUM else ""),

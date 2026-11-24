@@ -109,7 +109,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             assert labels.rstrip().endswith("Length")
             assert song.rstrip().endswith("2:00")
             assert rows.get_option_at_index(1).disabled
-            await pilot.press("down")
+            await pilot.press("f6", "down")
             await app.workers.wait_for_complete()
             await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
@@ -131,7 +131,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             assert app.screen is library
             assert library.search.has_class("show-detail")
             assert app.screen.query_one("#detail-tracks", OptionList).option_count == 1
-            await pilot.press("enter")
+            await pilot.press("f6", "enter")
             await app.workers.wait_for_complete()
             await pilot.press("escape")
             assert app.screen is library

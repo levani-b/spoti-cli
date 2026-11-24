@@ -1,4 +1,4 @@
-from textual import work
+from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
@@ -24,10 +24,6 @@ SECTIONS = ("sidebar-search", "sidebar-library", "sidebar-playlists", "browser-c
 SIDEBAR_TARGETS = ("search-query", "browser-sections", "list-playlist")
 
 
-class ContentPanel(Vertical, can_focus=True):
-    pass
-
-
 class Browser(Screen[None]):
     BINDINGS = [
         *PLAYBACK_BINDINGS,
@@ -40,7 +36,8 @@ class Browser(Screen[None]):
         Binding("L", "library", "Library"),
         Binding("r", "connect", "Connect/Retry"),
         Binding("m", "more", "More / Retry"),
-        Binding("a", "add_to_playlist", "Add to playlist"),
+        Binding("a", "add_to_playlist", "Add to playlist / Albums"),
+        Binding("P", "play_playlist", "Play playlist"),
         Binding("d", "remove_from_playlist", "Remove from playlist"),
         *(
             Binding(
@@ -96,7 +93,7 @@ class Browser(Screen[None]):
                     section.border_title = "Playlists"
                     yield self.library.playlist_status
                     yield self.library.playlist_rows
-            with ContentPanel(id="browser-content") as content:
+            with Vertical(id="browser-content") as content:
                 content.border_title = "Content"
                 yield self.search
                 yield self.library
@@ -178,12 +175,17 @@ class Browser(Screen[None]):
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self._cancel_query()
-        self._show_search_results()
         self.search.invalidate()
+        if not event.value.strip():
+            return
+        self._show_search_results()
         self._query_timer = self.set_timer(0.35, lambda: self._submit(event.value))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         pending = self._cancel_query()
+        if not event.value.strip():
+            self.notify("Enter a search term", timeout=2)
+            return
         detail_open = self.search.has_class("show-detail") or self._mode != "search"
         self._show_search_results()
         if pending or detail_open or self.search.last_query != event.value.strip():
@@ -212,6 +214,8 @@ class Browser(Screen[None]):
         self.library.display = False
         self.search.display = True
         self.search.open_detail(event.category, event.result)
+        if not self._focus_section(3):
+            self._focus_section(2 if event.category is SearchCategory.PLAYLIST else 1)
         self._mark_open_item(
             event.category,
             event.index if event.category is SearchCategory.PLAYLIST else None,
@@ -226,6 +230,8 @@ class Browser(Screen[None]):
         self.library.display = True
         self.library.activate(category)
         self._mark_open_item(category)
+        if not self._focus_section(3):
+            self._focus_section(2 if category is SearchCategory.PLAYLIST else 1)
 
     def action_focus_search(self) -> None:
         self._focus_section(0)
@@ -237,8 +243,6 @@ class Browser(Screen[None]):
         if self._mode == "search":
             self._cancel_query()
             self.search.action_category(CATEGORIES[index].value)
-            if self.query_one("#search-query", Input).value.strip():
-                self.query_one("#search-results", OptionList).focus()
         elif self._mode == "library" and index == 3:
             self._show_library(SearchCategory.RECENT)
         elif self._mode == "library":
@@ -249,7 +253,14 @@ class Browser(Screen[None]):
             )
 
     def action_more(self) -> None:
-        if self.focused is self.library.playlist_rows:
+        if (
+            self.search.display
+            and self.search.has_class("browse-tracks")
+            and self.search.check_action("more_tracks", ())
+            and self._content_target() is None
+        ):
+            self.search.more_or_retry()
+        elif self.focused is self.library.playlist_rows:
             self.library.action_more(SearchCategory.PLAYLIST)
         elif self._mode == "library":
             self.library.more_or_retry()
@@ -293,27 +304,50 @@ class Browser(Screen[None]):
             if self.app.screen_stack[-1:] == [self]
             else None
         )
+        if index == 3 and self._content_target() is None:
+            self._focus_section(
+                1 if self.search.has_class("show-detail") or self.library.display else 0
+            )
+            return
         self._highlight_section(index)
 
-    def _focus_section(self, index: int) -> None:
-        if index < len(SIDEBAR_TARGETS):
-            target = self.query_one(f"#{SIDEBAR_TARGETS[index]}")
-        elif (
+    @on(Search.ContentChanged)
+    def _on_content_changed(self) -> None:
+        if self._section_of(self.focused) == 3:
+            self._highlight_focus()
+
+    def _content_target(self) -> OptionList | None:
+        if (
             self.library.display
             and self.library.category is not SearchCategory.PLAYLIST
         ):
-            target = self.library.rows(self.library.category)
+            rows = self.library.rows(self.library.category)
         elif self.search.display:
-            target = self.search.focus_target()
+            rows = self.search.focus_target()
         else:
-            target = self.query_one(ContentPanel)
+            return None
+        if any(not option.disabled for option in rows.options):
+            return rows
+        return None
+
+    def _focus_section(self, index: int) -> bool:
+        target = (
+            self.query_one(f"#{SIDEBAR_TARGETS[index]}")
+            if index < len(SIDEBAR_TARGETS)
+            else self._content_target()
+        )
+        if target is None:
+            return False
         self.set_focus(target, scroll_visible=False)
+        return True
 
     def action_cycle_section(self, direction: int) -> None:
         current = self._section_of(self.focused)
         if current is None:
             current = -1 if direction > 0 else 0
-        self._focus_section((current + direction) % len(SECTIONS))
+        for step in (1, 2):
+            if self._focus_section((current + direction * step) % len(SECTIONS)):
+                break
 
     def action_focus_pane(self) -> None:
         current = self._section_of(self.focused)
@@ -328,6 +362,12 @@ class Browser(Screen[None]):
         if section is not None and section != self._section_of(self.focused):
             self._focus_section(section)
 
+    def _browsing_artist(self) -> bool:
+        return self.search.display and self.search.has_class("browse-artist")
+
+    def action_play_playlist(self) -> None:
+        self.search.action_play_playlist()
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         if action == "remove_from_playlist":
             return (
@@ -337,10 +377,19 @@ class Browser(Screen[None]):
                 and self.search.selected_playlist() is not None
                 and self._selected_track() is not None
             )
-        if action == "add_to_playlist":
+        if action == "play_playlist":
             return (
-                self.app.playlist_client is not None
-                and self._selected_track() is not None
+                not isinstance(self.focused, Input)
+                and self.search.display
+                and self.search.check_action(action, parameters)
+            )
+        if action == "add_to_playlist":
+            return not isinstance(self.focused, Input) and (
+                self._browsing_artist()
+                or (
+                    self.app.playlist_client is not None
+                    and self._selected_track() is not None
+                )
             )
         if action in ("connect", "focus_search"):
             return not isinstance(self.focused, Input)
@@ -349,12 +398,8 @@ class Browser(Screen[None]):
         if action in ("toggle_playback", "send_playback"):
             if isinstance(self.focused, Input):
                 return False
-            if (
-                parameters == ("seek",)
-                and self.search.display
-                and self.search.has_class("browse-artist")
-            ):
-                return False
+            if parameters == ("seek",) and self._browsing_artist():
+                return True
             return self.playback.send is not None
         return True
 
@@ -368,6 +413,9 @@ class Browser(Screen[None]):
         return None
 
     def action_add_to_playlist(self) -> None:
+        if self._browsing_artist():
+            self.search.action_release_group("album")
+            return
         client = self.app.playlist_client
         uri = self._selected_track()
         if client is None or uri is None:
@@ -415,8 +463,10 @@ class Browser(Screen[None]):
                 if total is not None:
                     self.search.playlist_track_removed(detail_id, index, total)
                     self.notify(f"Track removed from {result.name}.", markup=False)
-                if rows.is_mounted:
+                if rows.is_mounted and self._content_target() is rows:
                     rows.focus()
+                else:
+                    self._focus_section(2)
 
             self.app.push_screen(
                 RemoveTrack(client, result.uri, result.name, track, snapshot), finish
@@ -435,6 +485,9 @@ class Browser(Screen[None]):
         self.action_send_playback(PlaybackCommand.TOGGLE)
 
     def action_send_playback(self, command: str) -> None:
+        if command == "seek" and self._browsing_artist():
+            self.search.action_release_group("single")
+            return
         self._run_command(PlaybackCommand(command))
 
     @work

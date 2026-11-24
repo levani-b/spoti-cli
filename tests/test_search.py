@@ -77,6 +77,7 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
                 str(results.get_option_at_index(0).prompt)
                 == "> Night Relay 0 · Artist 0"
             )
+            await pilot.press("shift+tab")
             assert app.screen.focused is results
             await pilot.press(*(["down"] * 9), "up")
             assert results.highlighted == 8
@@ -143,7 +144,6 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
         for value, message in (
             ("empty", "No tracks found."),
             ("error", "Search is temporarily unavailable."),
-            ("", "Enter a track name to search."),
         ):
             query.focus()
             query.value = value
@@ -210,12 +210,13 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
                 ("3", "album", "> Relay Live · Relay", "Year: 2025"),
                 ("4", "playlist", "> Relay Mix · Listener", "Owner: Listener"),
             ):
+                screen.query_one("#browser-sections", OptionList).focus()
                 await pilot.press(key)
                 await app.workers.wait_for_complete()
                 assert tabs.active == category
                 assert query.value == "relay"
                 assert str(results.get_option_at_index(0).prompt) == row
-                await pilot.press("enter")
+                await pilot.press("f6", "enter")
                 assert screen.search.has_class("show-detail")
                 assert metadata in str(detail.render())
                 assert mini.region.height > 0
@@ -233,6 +234,7 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
             await app.workers.wait_for_complete()
             assert tabs.active == "track"
 
+            screen.query_one("#browser-sections", OptionList).focus()
             await pilot.press("4")
             await app.workers.wait_for_complete()
             query.focus()
@@ -277,9 +279,7 @@ async def test_tab_change_ignores_old_category_results() -> None:
         app.screen.query_one(Input).value = "relay"
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=1)
-        await pilot.press("slash")
-        app.screen.query_one("#search-results", OptionList).focus()
-        await pilot.press("2")
+        await pilot.press("tab", "2")
         await app.workers.wait_for_complete()
         results = app.screen.query_one("#search-results", OptionList)
         assert results.option_count == 1

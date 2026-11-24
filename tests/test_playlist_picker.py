@@ -91,9 +91,9 @@ async def select_source(app, pilot, source):
         await pilot.press("enter")
         await app.workers.wait_for_complete()
         if source == "album":
-            await pilot.press("3")
+            await pilot.press("tab", "3")
             await app.workers.wait_for_complete()
-            await pilot.press("enter")
+            await pilot.press("f6", "enter")
     elif source == "playlist":
         screen.query_one("#list-playlist", OptionList).focus()
         await pilot.press("enter")
@@ -102,6 +102,11 @@ async def select_source(app, pilot, source):
         sections.focus()
         await pilot.press("end" if source == "recent" else "home", "enter")
     await app.workers.wait_for_complete()
+    if source in ("album", "playlist"):
+        screen.query_one("#detail-tracks", TrackList).focus()
+        await pilot.pause()
+    else:
+        await pilot.press("f6")
     return screen
 
 

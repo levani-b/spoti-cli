@@ -87,6 +87,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         await pilot.press("tab", "enter")
         await app.workers.wait_for_complete()
         rows = browser.query_one("#list-track", OptionList)
+        await pilot.press("tab", "tab")
         assert browser.focused is rows
         assert_active_section(browser, "content")
         assert rows.render_line(0).text.startswith("> First")
@@ -168,10 +169,10 @@ async def test_browser_live_search_loading_empty_error_and_back() -> None:
         assert "Search is currently unavailable" in str(status.render())
 
         query.value = "artist"
-        await pilot.press("shift+tab", "2")
+        await pilot.press("tab", "2")
         await app.workers.wait_for_complete()
         rows = browser.query_one("#search-results", OptionList)
-        await pilot.press("enter")
+        await pilot.press("f6", "enter")
         assert app.screen is browser
         assert "Genres: rock" in str(
             browser.query_one("#detail-metadata", Static).render()
@@ -183,7 +184,7 @@ async def test_browser_live_search_loading_empty_error_and_back() -> None:
         await pilot.press("shift+tab")
         assert browser.focused is browser.query_one("#list-playlist")
         await pilot.press("enter")
-        assert_active_section(browser, "content")
+        assert_active_section(browser, "playlists")
         assert "Side playlist" in str(
             browser.query_one("#detail-metadata", Static).render()
         )
@@ -202,7 +203,10 @@ async def test_browser_cycles_sections_and_preserves_focus_during_search() -> No
     async def search(query, category):
         started.set()
         await release.wait()
-        return [SearchResult("First"), SearchResult("Second")]
+        return [
+            SearchResult("First", uri="spotify:track:first"),
+            SearchResult("Second", uri="spotify:track:second"),
+        ]
 
     async def saved(category, offset):
         return LibraryPage(
@@ -231,7 +235,7 @@ async def test_browser_cycles_sections_and_preserves_focus_during_search() -> No
             ("playlists", playlists),
             ("content", results),
         ]
-        for key, order in (("tab", [1, 2, 3, 0]), ("shift+tab", [3, 2, 1, 0])):
+        for key, order in (("tab", [1, 2, 0]), ("shift+tab", [2, 1, 0])):
             for index in order:
                 await pilot.press(key)
                 name, widget = sections[index]
@@ -253,9 +257,10 @@ async def test_browser_cycles_sections_and_preserves_focus_during_search() -> No
         assert commands == []
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), 2)
-        assert browser.focused is results
+        assert browser.focused is query
         await pilot.press("shift+tab")
         assert browser.focused is playlists
+        assert_active_section(browser, "playlists")
 
         release.set()
         await app.workers.wait_for_complete()
@@ -268,4 +273,79 @@ async def test_browser_cycles_sections_and_preserves_focus_during_search() -> No
         assert_active_section(browser, "content")
         await pilot.click("#search-query")
         assert browser.focused is query
+        assert_active_section(browser, "search")
+
+
+async def test_empty_search_notifies_and_leaves_open_content_alone() -> None:
+    requests = []
+
+    async def search(query, category):
+        requests.append(query)
+        return [SearchResult("Kept result", uri="spotify:track:kept")]
+
+    app = SpotiApp(LivePlayback(), search)
+    async with app.run_test(notifications=True) as pilot:
+        await pilot.press("ctrl+g", "enter")
+        browser = app.screen
+        field = browser.query_one(Input)
+        assert browser.focused is field
+        assert_active_section(browser, "search")
+        await pilot.pause()
+        assert len(browser.query("Toast")) == 1
+        assert "Enter a search term" in str(browser.query_one("Toast").render())
+        await pilot.pause(2.1)
+        assert not browser.query("Toast")
+        assert requests == []
+
+        field.value = "kept"
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        rows = browser.query_one("#search-results", OptionList)
+        assert rows.option_count == 1
+        await pilot.press("shift+tab")
+        assert browser.focused is rows
+        await pilot.press("slash")
+        field.value = "   "
+        await pilot.press("enter")
+        await pilot.pause(0.4)
+        assert browser.focused is field
+        assert_active_section(browser, "search")
+        assert rows.option_count == 1
+        assert "Enter a search term" in str(browser.query_one("Toast").render())
+        assert requests == ["kept"]
+
+
+async def test_focus_returns_to_search_when_results_are_cleared() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def search(query, category):
+        if category is SearchCategory.ARTIST:
+            started.set()
+            await release.wait()
+            return []
+        return [SearchResult("Initial track", uri="spotify:track:initial")]
+
+    app = SpotiApp(LivePlayback(), search)
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+g")
+        browser = app.screen
+        field = browser.query_one(Input)
+        field.value = "term"
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.press("shift+tab")
+        assert_active_section(browser, "content")
+        await pilot.press("2")
+        await asyncio.wait_for(started.wait(), 2)
+        await pilot.pause()
+        assert browser.focused is field
+        assert_active_section(browser, "search")
+        await pilot.press("shift+tab")
+        assert_active_section(browser, "playlists")
+        release.set()
+        await app.workers.wait_for_complete()
+        assert_active_section(browser, "playlists")
+        await pilot.press("tab")
+        assert browser.focused is field
         assert_active_section(browser, "search")

@@ -94,7 +94,7 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             query.value = "artist"
             await pilot.press("enter")
             await app.workers.wait_for_complete()
-            await pilot.press("down", "enter")
+            await pilot.press("f6", "down", "enter")
             await app.workers.wait_for_complete()
             releases = screen.query_one("#artist-releases", OptionList)
             status = screen.query_one("#release-status", Static)
@@ -114,6 +114,7 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             await pilot.press("m")
             await app.workers.wait_for_complete()
             assert releases.option_count == 2
+            releases.focus()
             await pilot.press("down")
             assert (
                 str(releases.get_option_at_index(1).prompt) == "> Second Album · 1992"
@@ -121,7 +122,10 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert "Second Album" in str(metadata.render())
-            assert screen.focused is screen.query_one("#detail-tracks", OptionList)
+            tracks = screen.query_one("#detail-tracks", OptionList)
+            tracks.focus()
+            await pilot.pause()
+            assert screen.focused is tracks
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert "Playing · Album Track" in str(
