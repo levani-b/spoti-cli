@@ -12,7 +12,7 @@ from spoti_cli.playback import LivePlayback
 from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.create_playlist import CreatePlaylist
 from spoti_cli.screens.playlist_picker import PlaylistPicker
-from spoti_cli.screens.remove_track import RemoveTrack
+from spoti_cli.screens.remove_track import RemovePlaylist, RemoveTrack
 from spoti_cli.screens.track_list import TrackList
 from spoti_cli.spotify.auth import (
     PLAYLIST_EDIT_SCOPES,
@@ -29,6 +29,7 @@ from spoti_cli.spotify.search import (
     SearchCategory,
     SearchResult,
     TrackPage,
+    parse_result,
 )
 from spoti_cli.theme import ACTIVE_GREEN
 
@@ -696,3 +697,259 @@ async def test_create_playlist_requires_only_the_selected_visibility_scope(
             "New Playlist", public=public
         )
         assert playlist.uri == "spotify:playlist:new"
+
+
+def test_playlist_owner_uses_name_without_exposing_internal_id():
+    profile = entry("mix", "Mix", owner="opaque123")
+    profile["owner"]["display_name"] = "Readable name"
+    owner = parse_result(SearchCategory.PLAYLIST, profile)
+    assert owner.byline == "Readable name"
+    assert owner.owner_id == "opaque123"
+    profile["owner"]["display_name"] = " "
+    unknown = parse_result(SearchCategory.PLAYLIST, profile)
+    assert unknown.byline == ""
+    assert unknown.owner_id == "opaque123"
+    assert "Owner" not in dict(unknown.metadata)
+
+
+@pytest.mark.parametrize("owner_id", ["account123", "another123"])
+async def test_playlist_header_only_uses_profile_name_for_the_owner(
+    make_client, owner_id
+):
+    profile_calls = []
+
+    def handler(request):
+        if request.url.path == "/v1/me":
+            profile_calls.append(request)
+            return httpx.Response(
+                200, json={"id": "account123", "display_name": "My Spotify Name"}
+            )
+        assert request.url.path == "/v1/me/playlists"
+        return playlists([entry("mix", "A Mix", owner=owner_id)])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = make_client(http)
+        app = SpotiApp(
+            LivePlayback(), saved_items=client.get_saved_items, playlist_client=client
+        )
+        async with app.run_test() as pilot:
+            await pilot.press("ctrl+g", "tab", "tab")
+            await app.workers.wait_for_complete()
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            metadata = str(app.screen.query_one("#detail-metadata", Static).render())
+            assert "A Mix" in metadata
+            assert ("Owner: My Spotify Name" in metadata) == (owner_id == "account123")
+            assert owner_id not in metadata
+    assert len(profile_calls) == 1
+
+
+@pytest.mark.parametrize("scenario", ["success", "cancel", "permission", "failure"])
+async def test_removal_shortcuts_distinguish_song_and_playlist(make_client, scenario):
+    writes = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler(request):
+        if request.method == "DELETE":
+            assert request.url.path == "/v1/me/library"
+            writes.append(dict(request.url.params))
+            assert not request.content
+            started.set()
+            await release.wait()
+            return httpx.Response(
+                {"success": 200, "permission": 403, "failure": 500}[scenario]
+            )
+        if request.url.path == "/v1/me":
+            return httpx.Response(200, json={"id": "me"})
+        if request.url.path == "/v1/playlists/owned":
+            return httpx.Response(
+                200, json={"snapshot_id": "initial", "owner": {"id": "me"}}
+            )
+        assert request.url.path == "/v1/me/playlists"
+        items = [
+            {
+                "id": "owned",
+                "name": "Owned Mix",
+                "owner": {"id": "me", "display_name": "Me"},
+            },
+            {
+                "id": "other",
+                "name": "Other Mix",
+                "owner": {"id": "other", "display_name": "Other"},
+            },
+        ]
+        return playlists(items)
+
+    async def tracks(uri, offset):
+        return TrackPage([ContextTrack(0, TRACK, 1000)], None, 1)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = make_client(http)
+        app = SpotiApp(
+            LivePlayback(),
+            context_tracks=tracks,
+            saved_items=client.get_saved_items,
+            playlist_client=client,
+        )
+        async with app.run_test(notifications=True) as pilot:
+            await pilot.press("ctrl+g", "tab", "tab")
+            await app.workers.wait_for_complete()
+            browser = app.screen
+            sidebar = browser.query_one("#list-playlist", OptionList)
+            await pilot.press("d")
+            assert app.screen is browser
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            if scenario in ("success", "failure"):
+                browser.query_one("#detail-tracks", TrackList).focus()
+                await pilot.press("d")
+                await app.workers.wait_for_complete()
+                assert isinstance(app.screen, RemoveTrack)
+                assert (
+                    app.screen.query_one("#remove-dialog").border_title
+                    == "Remove Song from Playlist"
+                )
+                await pilot.press("escape")
+            else:
+                sidebar.focus()
+                await pilot.press("d")
+                assert app.screen is browser
+            await pilot.press("D")
+            assert isinstance(app.screen, RemovePlaylist)
+            assert (
+                app.screen.query_one("#remove-dialog").border_title
+                == "Remove Playlist from Library"
+            )
+            assert app.screen.query_one("#remove-dialog").styles.border_top == (
+                "double",
+                Color.parse(ACTIVE_GREEN),
+            )
+            assert not writes
+            if scenario == "cancel":
+                await pilot.press("escape")
+                assert app.screen is browser
+                assert browser.focused is sidebar
+                assert sidebar.option_count == 2
+                assert browser.search.opened_playlist() is not None
+            else:
+                await pilot.press("enter")
+                await asyncio.wait_for(started.wait(), 2)
+                await pilot.press("enter", "enter", "escape")
+                assert isinstance(app.screen, RemovePlaylist)
+                release.set()
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                assert writes == [{"uris": "spotify:playlist:owned"}]
+                if scenario == "success":
+                    assert app.screen is browser
+                    assert browser.search.opened_playlist() is None
+                    assert browser.focused is sidebar
+                    assert sidebar.highlighted == 0
+                    assert "Other Mix" in str(sidebar.get_option_at_index(0).prompt)
+                    assert sidebar.option_count == 1
+                    assert "Removed Owned Mix" in str(
+                        browser.query_one("Toast").render()
+                    )
+                else:
+                    assert isinstance(app.screen, RemovePlaylist)
+                    error = str(app.screen.query_one("#remove-status", Static).render())
+                    assert (
+                        "denied" if scenario == "permission" else "could not confirm"
+                    ) in error
+                    await pilot.press("escape")
+                    assert sidebar.option_count == 2
+                    assert browser.search.opened_playlist() is not None
+
+
+@pytest.mark.parametrize("key", ["d", "D"])
+async def test_removal_shortcuts_are_text_in_search(make_client, key):
+    def handler(request):
+        pytest.fail(f"Unexpected Spotify request: {request.method} {request.url.path}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = browser_app(make_client(http))
+        async with app.run_test() as pilot:
+            browser = await select_source(app, pilot, "playlist")
+            await pilot.press("slash")
+            assert browser.search.opened_playlist() is not None
+            await pilot.press(key)
+            assert app.screen is browser
+            field = browser.query_one("#search-query", Input)
+            assert browser.focused is field
+            assert field.value == key
+
+
+async def test_shift_d_targets_highlighted_sidebar_playlist_and_preserves_open_one(
+    make_client,
+):
+    writes = []
+
+    def handler(request):
+        if request.method == "DELETE":
+            assert request.url.path == "/v1/me/library"
+            writes.append(request.url.params["uris"])
+            return httpx.Response(200)
+        assert request.url.path == "/v1/me/playlists"
+        return playlists(
+            [
+                {"id": "first", "name": "Playlist 1", "owner": {"display_name": "Me"}},
+                {"id": "second", "name": "Playlist 2", "owner": {"display_name": "Me"}},
+            ]
+        )
+
+    async def tracks(uri, offset):
+        assert uri == "spotify:playlist:first"
+        return TrackPage([ContextTrack(0, TRACK, 1000)], None, 1)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = make_client(http)
+        app = SpotiApp(
+            LivePlayback(),
+            context_tracks=tracks,
+            saved_items=client.get_saved_items,
+            playlist_client=client,
+        )
+        async with app.run_test() as pilot:
+            await pilot.press("ctrl+g", "tab", "tab")
+            await app.workers.wait_for_complete()
+            browser = app.screen
+            sidebar = browser.query_one("#list-playlist", OptionList)
+
+            await pilot.press("D")
+            assert isinstance(app.screen, RemovePlaylist)
+            assert app.screen.playlist_uri == "spotify:playlist:first"
+            await pilot.press("escape")
+            assert browser.focused is sidebar
+            assert writes == []
+
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            detail = browser.search.opened_playlist()
+            assert detail is not None
+            tracks = browser.query_one("#detail-tracks", TrackList)
+            tracks.focus()
+            await pilot.press("shift+tab", "down")
+            assert browser.focused is sidebar
+            assert sidebar.highlighted == 1
+            await pilot.press("d")
+            assert app.screen is browser
+            await pilot.press("D")
+            assert isinstance(app.screen, RemovePlaylist)
+            assert "Playlist 2" in str(
+                app.screen.query_one("#remove-dialog Static").render()
+            )
+            assert writes == []
+
+            # A sidebar selection change while the modal is open cannot retarget the write.
+            sidebar.highlighted = 0
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert writes == ["spotify:playlist:second"]
+            assert app.screen is browser and browser.focused is sidebar
+            assert sidebar.option_count == 1
+            assert sidebar.get_option_at_index(0).id == "spotify:playlist:first"
+            assert sidebar.active_index == 0
+            assert browser.search.opened_playlist() == detail
+            assert tracks.option_count == 1 and tracks.highlighted == 0

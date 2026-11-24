@@ -21,6 +21,7 @@ class SearchResult:
     uri: str | None = None
     metadata: tuple[tuple[str, str], ...] = ()
     duration_ms: int | None = None
+    owner_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +92,7 @@ def parse_result(category: SearchCategory, item: object) -> SearchResult | None:
         return SearchResult(name, _names(item.get("artists")) or "Unknown artist", uri)
 
     byline = ""
+    owner_id = None
     if category is SearchCategory.ARTIST:
         fields = (("Genres", _names(item.get("genres"))),)
     elif category is SearchCategory.ALBUM:
@@ -105,7 +107,8 @@ def parse_result(category: SearchCategory, item: object) -> SearchResult | None:
     else:
         owner = item.get("owner")
         if isinstance(owner, dict):
-            byline = _text(owner.get("display_name")) or _text(owner.get("id"))
+            byline = _text(owner.get("display_name"))
+            owner_id = _text(owner.get("id")) or None
         summary = item.get("items")
         count = summary.get("total") if isinstance(summary, dict) else None
         if type(count) is not int and isinstance(legacy := item.get("tracks"), dict):
@@ -123,6 +126,7 @@ def parse_result(category: SearchCategory, item: object) -> SearchResult | None:
         byline,
         uri or None,
         metadata=tuple((label, value) for label, value in fields if value),
+        owner_id=owner_id,
     )
 
 

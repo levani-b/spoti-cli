@@ -1,4 +1,5 @@
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 
 from rich.text import Text
 from textual import work
@@ -72,6 +73,7 @@ class Search(Vertical):
         self._track_page_failed = False
         self._detail_result: SearchResult | None = None
         self._detail_category: SearchCategory | None = None
+        self._detail_total: int | None = None
         self._artist: SearchResult | None = None
         self._release_group = ReleaseGroup.ALBUM
         self._releases: list[SearchResult] = []
@@ -296,6 +298,7 @@ class Search(Vertical):
             self._show_artist(result)
             self._reset_releases(ReleaseGroup.ALBUM)
             return
+        self._detail_total = None
         self._show_metadata(result, category)
         self.add_class("browse-tracks")
         self._detail_id += 1
@@ -307,7 +310,7 @@ class Search(Vertical):
         self.query_one(TrackList).reset()
         shortcuts = "[↑/↓] Select  [Enter] Play  [Esc] Back"
         if category is SearchCategory.PLAYLIST and result.uri:
-            shortcuts += "\n[P] Play playlist  [d] Remove (editable playlists)"
+            shortcuts += "\n[P] Play playlist  [d] Remove song (editable playlists)"
         self.query_one("#detail-shortcuts", Static).update(shortcuts)
         if self.context_tracks is None or result.uri is None:
             self.query_one("#detail-status", Static).update("Track list unavailable.")
@@ -341,6 +344,8 @@ class Search(Vertical):
     def _update_track_header(
         self, result: SearchResult, category: SearchCategory, total: int | None = None
     ) -> None:
+        if total is not None:
+            self._detail_total = total
         metadata = dict(result.metadata)
         owner_key = "Artist" if category is SearchCategory.ALBUM else "Owner"
         byline = metadata.get(owner_key) or result.byline
@@ -487,16 +492,34 @@ class Search(Vertical):
         if self.has_class("browse-artist") or self._track_page_failed:
             self.action_more_tracks()
 
-    def selected_playlist(self) -> tuple[int, SearchResult] | None:
+    def opened_playlist(self) -> tuple[int, SearchResult] | None:
         if (
             self.display
             and self.has_class("browse-tracks")
             and self._detail_category is SearchCategory.PLAYLIST
             and self._detail_result
-            and not self._loading_tracks
         ):
             return self._detail_id, self._detail_result
         return None
+
+    def selected_playlist(self) -> tuple[int, SearchResult] | None:
+        return None if self._loading_tracks else self.opened_playlist()
+
+    def show_library_removal_shortcut(self) -> None:
+        self.query_one("#detail-shortcuts", Static).update(
+            "[↑/↓] Select  [Enter] Play  [Esc] Back  [P] Play playlist\n"
+            "[d] Remove song (editable playlists)  [↑ at first song] Focus header\n"
+            "[Shift+D] Remove playlist in focused pane"
+        )
+
+    def set_playlist_owner_name(self, detail_id: int, name: str) -> None:
+        playlist = self.opened_playlist()
+        if playlist is not None and playlist[0] == detail_id:
+            result = replace(playlist[1], byline=name)
+            self._detail_result = result
+            self._update_track_header(
+                result, SearchCategory.PLAYLIST, self._detail_total
+            )
 
     def playlist_track_removed(self, detail_id: int, index: int, total: int) -> None:
         if detail_id != self._detail_id:

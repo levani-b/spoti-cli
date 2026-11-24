@@ -17,7 +17,7 @@ from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
 from .mini_player import MiniPlayer, format_time
 from .now_playing import PLAYBACK_BINDINGS
 from .playlist_picker import PlaylistPicker
-from .remove_track import RemoveTrack
+from .remove_track import RemovePlaylist, RemoveTrack
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
 from .track_list import PlayingRows, TrackList, TrackOption
 
@@ -40,7 +40,10 @@ class Browser(Screen[None]):
         Binding("a", "add_to_playlist", "Add to playlist / Albums"),
         Binding("P", "play_playlist", "Play playlist"),
         Binding("c", "create_playlist", "Create playlist"),
-        Binding("d", "remove_from_playlist", "Remove from playlist"),
+        Binding("d", "remove_from_playlist", "Remove song"),
+        Binding("D", "remove_open_playlist", "Remove playlist from library"),
+        Binding("up", "focus_playlist_header", show=False, priority=True),
+        Binding("down", "focus_playlist_tracks", show=False, priority=True),
         *(
             Binding(
                 str(index), f"category({index - 1})", f"Category {index}", priority=True
@@ -62,6 +65,7 @@ class Browser(Screen[None]):
         self.search = Search(playback, search_catalog, context_tracks, artist_releases)
         self.library = Library(playback, saved_items)
         self._preparing_removal = False
+        self._owner_detail_id: int | None = None
         self._mode = "search"
         self._detail_from: SearchCategory | None = None
         self._return_to_search = False
@@ -315,10 +319,32 @@ class Browser(Screen[None]):
 
     @on(Search.ContentChanged)
     def _on_content_changed(self) -> None:
+        opened = self.search.opened_playlist()
+        if opened is not None:
+            if self._opened_library_playlist() is not None:
+                self.search.show_library_removal_shortcut()
+            detail_id, playlist = opened
+            if (
+                self.app.playlist_client is not None
+                and self._owner_detail_id != detail_id
+                and not playlist.byline
+                and playlist.owner_id
+            ):
+                self._owner_detail_id = detail_id
+                self._load_owner_name(detail_id, playlist.owner_id)
         if self._section_of(self.focused) == 3:
             self._highlight_focus()
 
-    def _content_target(self) -> OptionList | None:
+    @work(exclusive=True, group="playlist-owner")
+    async def _load_owner_name(self, detail_id: int, owner_id: str) -> None:
+        try:
+            name = await self.app.playlist_client.get_playlist_owner_name(owner_id)
+        except SpotifyError:
+            return
+        if name:
+            self.search.set_playlist_owner_name(detail_id, name)
+
+    def _content_target(self) -> Widget | None:
         if (
             self.library.display
             and self.library.category is not SearchCategory.PLAYLIST
@@ -330,6 +356,8 @@ class Browser(Screen[None]):
             return None
         if any(not option.disabled for option in rows.options):
             return rows
+        if self._opened_library_playlist() is not None:
+            return self.query_one("#detail-info")
         return None
 
     def _focus_section(self, index: int) -> bool:
@@ -360,6 +388,11 @@ class Browser(Screen[None]):
             self._focus_section(SIDEBAR_TARGETS.index(self._sidebar_focus))
 
     def on_click(self, event: Click) -> None:
+        if self._opened_library_playlist() is not None and event.widget is not None:
+            header = self.query_one("#detail-info")
+            if event.widget is header or header in event.widget.ancestors:
+                self.action_focus_playlist_header()
+                return
         section = self._section_of(event.widget)
         if section is not None and section != self._section_of(self.focused):
             self._focus_section(section)
@@ -370,12 +403,54 @@ class Browser(Screen[None]):
     def action_play_playlist(self) -> None:
         self.search.action_play_playlist()
 
+    def _opened_library_playlist(self) -> SearchResult | None:
+        opened = self.search.opened_playlist()
+        if (
+            self.app.playlist_client is not None
+            and opened is not None
+            and self.library.playlist_index(opened[1].uri) is not None
+        ):
+            return opened[1]
+        return None
+
+    def _playlist_removal_target(self) -> SearchResult | None:
+        if self.app.playlist_client is None or isinstance(self.focused, Input):
+            return None
+        if self.focused is self.library.playlist_rows:
+            return self.library.highlighted_playlist()
+        if self._section_of(self.focused) == 3:
+            return self._opened_library_playlist()
+        return None
+
+    def action_focus_playlist_header(self) -> None:
+        self.set_focus(self.query_one("#detail-info"), scroll_visible=False)
+
+    def action_focus_playlist_tracks(self) -> None:
+        self._focus_section(3)
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         if action == "create_playlist":
             return (
                 self.focused is self.library.playlist_rows
                 and self.app.playlist_client is not None
             )
+        if action == "focus_playlist_header":
+            rows = self.focused
+            return (
+                self._opened_library_playlist() is not None
+                and isinstance(rows, TrackList)
+                and rows.id == "detail-tracks"
+                and rows.highlighted is not None
+                and all(option.disabled for option in rows.options[: rows.highlighted])
+            )
+        if action == "focus_playlist_tracks":
+            return (
+                self.focused is self.query_one("#detail-info")
+                and isinstance(self._content_target(), TrackList)
+                and self._opened_library_playlist() is not None
+            )
+        if action == "remove_open_playlist":
+            return self._playlist_removal_target() is not None
         if action == "remove_from_playlist":
             return (
                 self.app.playlist_client is not None
@@ -459,6 +534,32 @@ class Browser(Screen[None]):
         self._preparing_removal = True
         self._prepare_removal()
 
+    def action_remove_open_playlist(self) -> None:
+        playlist = self._playlist_removal_target()
+        client = self.app.playlist_client
+        if client is None or playlist is None or playlist.uri is None:
+            return
+        uri = playlist.uri
+        origin = self.focused
+
+        def finish(removed: bool | None) -> None:
+            restore = origin
+            if removed:
+                opened = self.search.opened_playlist()
+                if opened is not None and opened[1].uri == uri:
+                    self.action_back()
+                    restore = self.library.playlist_rows
+                self.library.remove_playlist(uri)
+                self.notify(
+                    f"Removed {playlist.name} from your library.",
+                    timeout=2,
+                    markup=False,
+                )
+            if restore is not None and restore.is_mounted:
+                restore.focus(scroll_visible=False)
+
+        self.app.push_screen(RemovePlaylist(client, uri, playlist.name), finish)
+
     @work
     async def _prepare_removal(self) -> None:
         try:
@@ -473,11 +574,13 @@ class Browser(Screen[None]):
                 return
             track = rows.tracks[index]
             snapshot = await client.playlist_removal_snapshot(result.uri)
+            current = self.search.selected_playlist()
             if (
                 self.app.screen_stack[-1:] != [self]
                 or self.focused is not rows
                 or rows.highlighted != index
-                or self.search.selected_playlist() != playlist
+                or current is None
+                or current[0] != detail_id
             ):
                 return
 

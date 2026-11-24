@@ -353,7 +353,7 @@ Browser.narrow #browser-content {
     height: 1fr;
 }
 
-PlaylistPicker, RemoveTrack, CreatePlaylist {
+PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist {
     align: center middle;
     background: transparent;
 }

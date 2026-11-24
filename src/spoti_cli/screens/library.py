@@ -92,6 +92,7 @@ class Library(Vertical):
         self._markers: dict[str, int] = {}
         self._playing = False
         self._refresh_playlists_pending = False
+        self._removed_playlist_uris: set[str] = set()
 
     def compose(self) -> ComposeResult:
         for category in CATEGORIES:
@@ -153,13 +154,68 @@ class Library(Vertical):
         additions = []
         for item in items:
             identity = item.uri or item
-            if identity not in seen:
+            if item.uri not in self._removed_playlist_uris and identity not in seen:
                 seen.add(identity)
                 additions.append(item)
         existing.extend(additions)
         self.playlist_rows.add_options(
             self._option(item, category) for item in additions
         )
+
+    def playlist_index(self, uri: str | None) -> int | None:
+        return (
+            next(
+                (
+                    index
+                    for index, item in enumerate(self._items[SearchCategory.PLAYLIST])
+                    if item.uri == uri
+                ),
+                None,
+            )
+            if uri
+            else None
+        )
+
+    def highlighted_playlist(self) -> SearchResult | None:
+        rows = self.playlist_rows
+        if rows.highlighted is None:
+            return None
+        option = rows.get_option_at_index(rows.highlighted)
+        if option.disabled or (index := self.playlist_index(option.id)) is None:
+            return None
+        return self._items[SearchCategory.PLAYLIST][index]
+
+    def remove_playlist(self, uri: str) -> None:
+        index = self.playlist_index(uri)
+        if index is None:
+            return
+        category = SearchCategory.PLAYLIST
+        items = self._items[category]
+        rows = self.playlist_rows
+        selected = rows.highlighted
+        active = rows.active_index
+        scroll = rows.scroll_y
+        self._removed_playlist_uris.add(uri)
+        items.pop(index)
+        self._markers.pop(rows.id, None)
+        rows.clear_options()
+        rows.add_options(self._option(item, category) for item in items)
+        if selected is not None:
+            selected -= selected > index
+        nearest = selected if selected is not None else index
+        rows.highlighted = min(
+            (i for i, option in enumerate(rows.options) if not option.disabled),
+            key=lambda i: abs(i - nearest),
+            default=None,
+        )
+        rows.set_active(
+            None if active is None or active == index else active - (active > index)
+        )
+        rows.scroll_to(y=scroll, animate=False, immediate=True)
+        if not items:
+            self.playlist_status.update("No playlists on the loaded pages.")
+        if category in self._loading or self._offsets[category] is not None:
+            self.refresh_playlists()
 
     def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
         category = self.category
@@ -243,7 +299,9 @@ class Library(Vertical):
     def _option(item: SearchResult, category: SearchCategory) -> Option:
         if category is SearchCategory.PLAYLIST:
             return Option(
-                Text(f"  {' '.join(item.name.split())}"), disabled=not item.uri
+                Text(f"  {' '.join(item.name.split())}"),
+                id=item.uri,
+                disabled=not item.uri,
             )
         parts = [item.name]
         if item.byline:
