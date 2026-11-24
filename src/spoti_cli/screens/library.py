@@ -98,9 +98,11 @@ class Library(Vertical):
         self._playing = False
         self._refresh_playlists_pending = False
         self._removed_playlist_uris: set[str] = set()
-        self._unliked_uris: set[str] = set()
-        self._liked_dirty = False
-        self._liked_revision = 0
+        self._unsaved_uris: set[str] = set()
+        self._saved_dirty: set[SearchCategory] = set()
+        self._saved_revision = {
+            category: 0 for category in (SearchCategory.TRACK, SearchCategory.ALBUM)
+        }
 
     def compose(self) -> ComposeResult:
         for category in CATEGORIES:
@@ -131,45 +133,53 @@ class Library(Vertical):
         self.category = category
         for section in CATEGORIES:
             self.query_one(f"#saved-{section}").display = section is category
-        if category not in self._visited or (
-            category is SearchCategory.TRACK and self._liked_dirty
-        ):
+        if category not in self._visited or category in self._saved_dirty:
             self.action_more()
         return category in self._loading
 
-    def saved_track_changed(self, uri: str, saved: bool) -> None:
-        self._liked_revision += 1
+    def selected_album(self) -> SearchResult | None:
+        rows = self.rows(SearchCategory.ALBUM)
+        index = rows.highlighted
+        items = self._items[SearchCategory.ALBUM]
+        return items[index] if index is not None and index < len(items) else None
+
+    def saved_item_changed(
+        self, category: SearchCategory, uri: str, saved: bool
+    ) -> None:
+        self._saved_revision[category] += 1
         if saved:
-            self._unliked_uris.discard(uri)
-            self._liked_dirty = True
+            self._unsaved_uris.discard(uri)
+            self._saved_dirty.add(category)
             return
 
-        self._unliked_uris.add(uri)
-        category = SearchCategory.TRACK
-        rows = self.query_one("#list-track", TrackList)
+        self._unsaved_uris.add(uri)
+        rows = self.rows(category)
         items = self._items[category]
         index = next((i for i, item in enumerate(items) if item.uri == uri), None)
         if index is None:
             return
-        items.pop(index)
-        rows.remove_track(index)
+        if isinstance(rows, TrackList):
+            items.pop(index)
+            rows.remove_track(index)
+        else:
+            self._replace_saved_items(category, [*items[:index], *items[index + 1 :]])
         if self._offsets[category] is not None:
             self._offsets[category] -= 1
-        if not items:
-            self.query_one("#status-track", Static).update(
-                "No saved tracks on the loaded pages."
+        if not self._items[category]:
+            self.query_one(f"#status-{category}", Static).update(
+                f"No saved {category.label.lower()} on the loaded pages."
             )
 
     def action_more(self, category: SearchCategory | None = None) -> None:
         category = category or self.category
-        reload_liked = category is SearchCategory.TRACK and self._liked_dirty
-        offset = 0 if reload_liked else self._offsets[category]
+        reload_saved = category in self._saved_dirty
+        offset = 0 if reload_saved else self._offsets[category]
         if offset is None or category in self._loading:
             return
         self._visited.add(category)
         self._loading.add(category)
         self._failed.discard(category)
-        self._load_page(category, offset, reload_liked)
+        self._load_page(category, offset, reload_saved)
 
     def refresh_playlists(self, created: SearchResult | None = None) -> None:
         category = SearchCategory.PLAYLIST
@@ -266,15 +276,15 @@ class Library(Vertical):
         if (
             self.category not in TRACK_CATEGORIES
             or self.category in self._failed
-            or (self.category is SearchCategory.TRACK and self._liked_dirty)
+            or self.category in self._saved_dirty
         ):
             self.action_more()
 
     @work
     async def _load_page(
-        self, category: SearchCategory, offset: int, reload_liked: bool
+        self, category: SearchCategory, offset: int, reload_saved: bool
     ) -> None:
-        liked_revision = self._liked_revision
+        revision = self._saved_revision.get(category)
         status = (
             self.playlist_status
             if category is SearchCategory.PLAYLIST
@@ -303,27 +313,27 @@ class Library(Vertical):
             if category is SearchCategory.PLAYLIST and self._refresh_playlists_pending:
                 self.call_later(self.refresh_playlists)
 
-        if category is SearchCategory.TRACK:
-            if liked_revision != self._liked_revision:
+        if revision is not None:
+            if revision != self._saved_revision[category]:
                 if self.display and self.category is category:
                     self.action_more(category)
                 return
             page = LibraryPage(
-                [item for item in page.items if item.uri not in self._unliked_uris],
+                [item for item in page.items if item.uri not in self._unsaved_uris],
                 page.next_offset,
             )
-            if reload_liked:
-                self._replace_liked_tracks(page.items)
-                self._liked_dirty = False
+            if reload_saved:
+                self._replace_saved_items(category, page.items)
+                self._saved_dirty.discard(category)
 
         self._offsets[category] = page.next_offset
         start = len(self._items[category])
         rows = self.rows(category)
         if category is SearchCategory.PLAYLIST:
             self._append_playlists(page.items)
-        elif not reload_liked:
+        elif not reload_saved:
             self._items[category].extend(page.items)
-        if isinstance(rows, TrackList) and not reload_liked:
+        if isinstance(rows, TrackList) and not reload_saved:
             rows.append_tracks(
                 [
                     ContextTrack(index, item, item.duration_ms)
@@ -331,7 +341,9 @@ class Library(Vertical):
                 ]
             )
         elif (
-            not isinstance(rows, TrackList) and category is not SearchCategory.PLAYLIST
+            not reload_saved
+            and not isinstance(rows, TrackList)
+            and category is not SearchCategory.PLAYLIST
         ):
             rows.add_options(self._option(item, category) for item in page.items)
         if not self._items[category]:
@@ -355,24 +367,38 @@ class Library(Vertical):
 
         self.post_message(self.PageFinished(category))
 
-    def _replace_liked_tracks(self, items: list[SearchResult]) -> None:
-        rows = self.query_one("#list-track", TrackList)
+    def _replace_saved_items(
+        self, category: SearchCategory, items: list[SearchResult]
+    ) -> None:
+        rows = self.rows(category)
         selected = rows.highlighted
-        uri = rows.tracks[selected].result.uri if selected is not None else None
-        scroll = rows.scroll_y
-        rows.reset()
-        self._items[SearchCategory.TRACK] = items
-        rows.append_tracks(
-            [
-                ContextTrack(index, item, item.duration_ms)
-                for index, item in enumerate(items)
-            ]
+        previous = self._items[category]
+        uri = (
+            previous[selected].uri
+            if selected is not None and selected < len(previous)
+            else None
         )
+        scroll = rows.scroll_y
+        self._items[category] = items
+        if isinstance(rows, TrackList):
+            rows.reset()
+            rows.append_tracks(
+                [
+                    ContextTrack(index, item, item.duration_ms)
+                    for index, item in enumerate(items)
+                ]
+            )
+        else:
+            self._markers.pop(rows.id, None)
+            rows.clear_options()
+            rows.add_options(self._option(item, category) for item in items)
         if selected is not None and items:
             rows.highlighted = next(
                 (i for i, item in enumerate(items) if item.uri and item.uri == uri),
                 min(selected, len(items) - 1),
             )
+            if not isinstance(rows, TrackList):
+                self.mark(rows)
             rows.scroll_to(y=scroll, animate=False, immediate=True)
 
     @staticmethod

@@ -20,6 +20,7 @@ from spoti_cli.spotify.client import SpotifyClient
 from spoti_cli.spotify.search import (
     ContextTrack,
     LibraryPage,
+    ReleasePage,
     SearchCategory,
     SearchResult,
     TrackPage,
@@ -27,6 +28,8 @@ from spoti_cli.spotify.search import (
 
 SONG = SearchResult("Example Song", "Artist", "spotify:track:example")
 ALBUM = SearchResult("Example Album", "Artist", "spotify:album:example")
+ARTIST = SearchResult("Example Artist", uri="spotify:artist:example")
+OTHER_ALBUM = SearchResult("Other Album", "Artist", "spotify:album:other")
 PLAYLIST = SearchResult("Example Playlist", "Owner", "spotify:playlist:example")
 
 
@@ -36,7 +39,14 @@ def make_app(tmp_path, http, saved, *, scopes=SCOPE):
     client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
 
     async def search(query, category):
-        return [ALBUM if category is SearchCategory.ALBUM else SONG]
+        return [
+            {SearchCategory.ALBUM: ALBUM, SearchCategory.ARTIST: ARTIST}.get(
+                category, SONG
+            )
+        ]
+
+    async def releases(uri, group, offset):
+        return ReleasePage([ALBUM], None)
 
     async def browse(uri, offset):
         return TrackPage([ContextTrack(0, SONG, 120000)], None, 1)
@@ -44,6 +54,8 @@ def make_app(tmp_path, http, saved, *, scopes=SCOPE):
     async def library(category, offset):
         entries = {
             SearchCategory.TRACK: [SONG] if SONG.uri in saved else [],
+            SearchCategory.ALBUM: ([ALBUM] if ALBUM.uri in saved else [])
+            + [OTHER_ALBUM],
             SearchCategory.PLAYLIST: [PLAYLIST],
             SearchCategory.RECENT: [SONG],
         }.get(category, [])
@@ -59,6 +71,7 @@ def make_app(tmp_path, http, saved, *, scopes=SCOPE):
         LivePlayback(playback, send=reject_playback),
         search,
         browse,
+        artist_releases=releases,
         saved_items=library,
         likes_client=client,
     )
@@ -226,3 +239,160 @@ async def test_like_failure_and_input_receives_f(tmp_path, missing_scope):
             assert browser.focused is browser.query_one("#search-query", Input)
             assert browser.focused.value == "f"
     assert writes == ([] if missing_scope else ["PUT"])
+
+
+async def open_album_source(app, pilot, source):
+    await pilot.press("ctrl+g")
+    browser = app.screen
+    if source == "library":
+        await pilot.press("tab", "down", "enter")
+    else:
+        await pilot.press("tab", "2" if source == "artist" else "3", "slash")
+        browser.query_one("#search-query", Input).value = "example"
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.press("shift+tab")
+        if source == "artist":
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            browser.query_one("#artist-releases", OptionList).focus()
+            await pilot.pause()
+    await app.workers.wait_for_complete()
+    await pilot.pause()
+    return browser
+
+
+@pytest.mark.parametrize("source", ["search", "artist", "library"])
+async def test_album_toggle_from_browser_views(tmp_path, source):
+    saved = {ALBUM.uri} if source != "search" else set()
+    requests = []
+
+    def handler(request):
+        assert request.url.params["uris"] == ALBUM.uri
+        requests.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json=[ALBUM.uri in saved])
+        if request.method == "PUT":
+            saved.add(ALBUM.uri)
+        else:
+            assert request.method == "DELETE"
+            saved.remove(ALBUM.uri)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = make_app(tmp_path, http, saved)
+        async with app.run_test(notifications=True) as pilot:
+            browser = await open_album_source(app, pilot, source)
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            toast = str(browser.query_one("Toast").render())
+            assert (
+                "Album saved to Library"
+                if source == "search"
+                else "Album removed from Library"
+            ) in toast
+            if source == "library":
+                rows = browser.query_one("#list-album", OptionList)
+                assert rows.option_count == 1 and rows.highlighted == 0
+                assert "Other Album" in str(rows.get_option_at_index(0).prompt)
+                assert browser.focused is rows
+    assert requests == [
+        ("GET", "/v1/me/library/contains"),
+        ("PUT" if source == "search" else "DELETE", "/v1/me/library"),
+    ]
+
+
+async def test_album_header_and_track_actions_are_distinct_and_deduplicated(tmp_path):
+    started = asyncio.Event()
+    release = asyncio.Event()
+    saved = set()
+    requests = []
+
+    async def handler(request):
+        uri = request.url.params["uris"]
+        requests.append((request.method, uri))
+        if request.method == "GET":
+            return httpx.Response(200, json=[uri in saved])
+        if uri == ALBUM.uri and request.method == "PUT":
+            started.set()
+            await release.wait()
+        if request.method == "PUT":
+            saved.add(uri)
+        else:
+            saved.remove(uri)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = make_app(tmp_path, http, saved)
+        async with app.run_test() as pilot:
+            browser = await open_album_source(app, pilot, "search")
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert browser.focused is browser.query_one("#detail-tracks")
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+            await pilot.press("up")
+            assert browser.focused is browser.query_one("#detail-info")
+            await pilot.press("f")
+            await asyncio.wait_for(started.wait(), 2)
+            await pilot.press("f", "f")
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.press("shift+tab", "shift+tab", "down", "enter")
+            await app.workers.wait_for_complete()
+            rows = browser.query_one("#list-album", OptionList)
+            assert browser.focused is rows
+            assert "Example Album" in str(rows.get_option_at_index(0).prompt)
+            await pilot.pause(0.3)
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+            assert rows.option_count == 1
+            assert SONG.uri in saved
+    assert requests == [
+        ("GET", SONG.uri),
+        ("PUT", SONG.uri),
+        ("GET", ALBUM.uri),
+        ("PUT", ALBUM.uri),
+        ("DELETE", ALBUM.uri),
+    ]
+
+
+@pytest.mark.parametrize("failure", ["permission", "bad request", "rate limit"])
+async def test_album_toggle_failure_keeps_saved_album_and_protects_input(
+    tmp_path, failure
+):
+    saved = {ALBUM.uri}
+    writes = []
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json=[True])
+        writes.append(request.method)
+        return httpx.Response(
+            429 if failure == "rate limit" else 400, headers={"Retry-After": "2"}
+        )
+
+    scopes = (
+        " ".join(scope for scope in SCOPE.split() if scope != LIBRARY_MODIFY_SCOPE)
+        if failure == "permission"
+        else SCOPE
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = make_app(tmp_path, http, saved, scopes=scopes)
+        async with app.run_test(notifications=True) as pilot:
+            browser = await open_album_source(app, pilot, "library")
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            expected = {
+                "permission": "authorize",
+                "bad request": "(400)",
+                "rate limit": "rate limit",
+            }
+            assert expected[failure] in str(browser.query_one("Toast").render())
+            assert browser.query_one("#list-album", OptionList).option_count == 2
+            await pilot.press("slash", "f")
+            assert browser.focused is browser.query_one("#search-query")
+            assert browser.focused.value == "f"
+    assert writes == ([] if failure == "permission" else ["DELETE"])

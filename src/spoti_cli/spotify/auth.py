@@ -268,7 +268,7 @@ class SpotifyAuth:
                 )
             if modify_library and LIBRARY_MODIFY_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
-                    "Spotify needs permission to save or remove songs."
+                    "Spotify needs permission to save or remove library items."
                 )
             if read_library and LIBRARY_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
@@ -296,7 +296,7 @@ class SpotifyAuth:
                 )
             if modify_library and LIBRARY_MODIFY_SCOPE not in tokens.scope.split():
                 raise SignInRequired(
-                    "Spotify needs permission to save or remove songs."
+                    "Spotify needs permission to save or remove library items."
                 )
             if read_library and LIBRARY_SCOPE not in tokens.scope.split():
                 raise SignInRequired(

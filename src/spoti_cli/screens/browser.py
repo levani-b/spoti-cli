@@ -44,10 +44,10 @@ class Browser(Screen[None]):
         Binding("P", "play_playlist", "Play playlist"),
         Binding("c", "create_playlist", "Create playlist"),
         Binding("d", "remove_from_playlist", "Remove song"),
-        Binding("f", "toggle_like", "Like / Unlike song"),
+        Binding("f", "toggle_like", "Save / Unsave track or album"),
         Binding("D", "remove_open_playlist", "Remove playlist from library"),
-        Binding("up", "focus_playlist_header", show=False, priority=True),
-        Binding("down", "focus_playlist_tracks", show=False, priority=True),
+        Binding("up", "focus_detail_header", show=False, priority=True),
+        Binding("down", "focus_detail_tracks", show=False, priority=True),
         *(
             Binding(
                 str(index), f"category({index - 1})", f"Category {index}", priority=True
@@ -124,7 +124,7 @@ class Browser(Screen[None]):
                 )
                 yield Static("— / —", id="browser-time")
             yield Static(
-                "[Ctrl+G] Player  [Tab] Focus  [F6] Pane  [f] Like  [a] Add  [m] More  [Esc] Back",
+                "[Ctrl+G] Player  [Tab] Focus  [F6] Pane  [f] Save  [a] Add  [m] More  [Esc] Back",
                 id="browser-keys",
                 markup=False,
             )
@@ -395,7 +395,7 @@ class Browser(Screen[None]):
             return None
         if any(not option.disabled for option in rows.options):
             return rows
-        if self._opened_library_playlist() is not None:
+        if self._detail_header_available():
             return self.query_one("#detail-info")
         return None
 
@@ -427,10 +427,10 @@ class Browser(Screen[None]):
             self._focus_section(SIDEBAR_TARGETS.index(self._sidebar_focus))
 
     def on_click(self, event: Click) -> None:
-        if self._opened_library_playlist() is not None and event.widget is not None:
+        if self._detail_header_available() and event.widget is not None:
             header = self.query_one("#detail-info")
             if event.widget is header or header in event.widget.ancestors:
-                self.action_focus_playlist_header()
+                self.action_focus_detail_header()
                 return
         section = self._section_of(event.widget)
         if section is not None and section != self._section_of(self.focused):
@@ -461,10 +461,16 @@ class Browser(Screen[None]):
             return self._opened_library_playlist()
         return None
 
-    def action_focus_playlist_header(self) -> None:
+    def _detail_header_available(self) -> bool:
+        album = self.search.opened_album()
+        return self._opened_library_playlist() is not None or (
+            self.app.likes_client is not None and album is not None and bool(album.uri)
+        )
+
+    def action_focus_detail_header(self) -> None:
         self.set_focus(self.query_one("#detail-info"), scroll_visible=False)
 
-    def action_focus_playlist_tracks(self) -> None:
+    def action_focus_detail_tracks(self) -> None:
         self._focus_section(3)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
@@ -473,26 +479,27 @@ class Browser(Screen[None]):
                 self.focused is self.library.playlist_rows
                 and self.app.playlist_client is not None
             )
-        if action == "focus_playlist_header":
+        if action == "focus_detail_header":
             rows = self.focused
             return (
-                self._opened_library_playlist() is not None
+                self._detail_header_available()
                 and isinstance(rows, TrackList)
                 and rows.id == "detail-tracks"
                 and rows.highlighted is not None
                 and all(option.disabled for option in rows.options[: rows.highlighted])
             )
-        if action == "focus_playlist_tracks":
+        if action == "focus_detail_tracks":
             return (
                 self.focused is self.query_one("#detail-info")
                 and isinstance(self._content_target(), TrackList)
-                and self._opened_library_playlist() is not None
+                and self._detail_header_available()
             )
         if action == "remove_open_playlist":
             return self._playlist_removal_target() is not None
         if action == "toggle_like":
             return (
-                self.app.likes_client is not None and self._selected_track() is not None
+                self.app.likes_client is not None
+                and self._selected_save_uri() is not None
             )
         if action == "remove_from_playlist":
             return (
@@ -537,8 +544,27 @@ class Browser(Screen[None]):
             return option.uri
         return None
 
+    def _selected_save_uri(self) -> str | None:
+        if (uri := self._selected_track()) is not None:
+            return uri if uri.startswith("spotify:track:") else None
+        focused = self.focused
+        if focused is self.query_one("#detail-info"):
+            album = self.search.opened_album()
+        elif isinstance(focused, OptionList) and focused.highlighted is not None:
+            if focused.get_option_at_index(focused.highlighted).disabled:
+                return None
+            if self.library.display and focused.id == "list-album":
+                album = self.library.selected_album()
+            else:
+                album = self.search.selected_album(focused)
+        else:
+            return None
+        if album is not None and album.uri and album.uri.startswith("spotify:album:"):
+            return album.uri
+        return None
+
     def action_toggle_like(self) -> None:
-        uri = self._selected_track()
+        uri = self._selected_save_uri()
         if uri is None or self.app.likes_client is None or uri in self._like_pending:
             return
         now = monotonic()
@@ -553,24 +579,38 @@ class Browser(Screen[None]):
 
     @work
     async def _toggle_like(self, uri: str, from_liked_songs: bool) -> None:
+        category = (
+            SearchCategory.ALBUM
+            if uri.startswith("spotify:album:")
+            else SearchCategory.TRACK
+        )
         try:
             async with self._saved_lock:
                 if uri in self._saved_uncertain or (
                     uri not in self._saved and not from_liked_songs
                 ):
                     self._saved.update(
-                        await self.app.likes_client.check_saved_tracks([uri])
+                        await self.app.likes_client.check_saved_items([uri])
                     )
                     self._saved_uncertain.discard(uri)
                 saved = not self._saved.get(uri, from_liked_songs)
-                await self.app.likes_client.set_track_saved(uri, saved)
+                await self.app.likes_client.set_item_saved(uri, saved)
                 self._saved[uri] = saved
-                self.library.saved_track_changed(uri, saved)
+                self.library.saved_item_changed(category, uri, saved)
                 self._highlight_focus()
-                self.notify(
-                    "Saved to Liked Songs." if saved else "Removed from Liked Songs.",
-                    timeout=2,
-                )
+                if category is SearchCategory.ALBUM:
+                    message = (
+                        "Album saved to Library"
+                        if saved
+                        else "Album removed from Library"
+                    )
+                else:
+                    message = (
+                        "Saved to Liked Songs."
+                        if saved
+                        else "Removed from Liked Songs."
+                    )
+                self.notify(message, timeout=2)
         except SpotifyError as error:
             if isinstance(error, LibraryWriteUncertain):
                 self._saved_uncertain.add(uri)

@@ -56,7 +56,7 @@ CREATION_UNCERTAIN = (
 MY_PLAYLISTS_URL = "https://api.spotify.com/v1/me/playlists"
 LIBRARY_URL = "https://api.spotify.com/v1/me/library"
 LIBRARY_CONTAINS_URL = f"{LIBRARY_URL}/contains"
-LIKE_UNCERTAIN = "Spotify could not confirm the change to Liked Songs."
+LIBRARY_WRITE_UNCERTAIN = "Spotify could not confirm the change to your library."
 LIBRARY_CHECK_LIMIT = 40
 REMOVAL_UNCERTAIN = "Spotify could not confirm removal from your library. Check Spotify before trying again."
 PROFILE_URL = "https://api.spotify.com/v1/me"
@@ -236,17 +236,18 @@ class SpotifyClient:
         )
 
     @staticmethod
-    def _validate_track_uris(uris: list[str]) -> None:
-        prefix = "spotify:track:"
+    def _validate_library_uris(uris: list[str]) -> None:
         for uri in uris:
-            identifier = uri.removeprefix(prefix)
-            if not uri.startswith(prefix) or not (
+            prefix, _, identifier = uri.rpartition(":")
+            if prefix not in ("spotify:track", "spotify:album") or not (
                 identifier.isascii() and identifier.isalnum()
             ):
-                raise SpotifyError("Spotify did not provide a usable track URI.")
+                raise SpotifyError(
+                    "Spotify did not provide a usable track or album URI."
+                )
 
-    async def check_saved_tracks(self, uris: list[str]) -> dict[str, bool]:
-        self._validate_track_uris(uris)
+    async def check_saved_items(self, uris: list[str]) -> dict[str, bool]:
+        self._validate_library_uris(uris)
         saved = {}
         for offset in range(0, len(uris), LIBRARY_CHECK_LIMIT):
             batch = uris[offset : offset + LIBRARY_CHECK_LIMIT]
@@ -262,12 +263,12 @@ class SpotifyClient:
                 saved.update(zip(batch, flags, strict=True))
             except ValueError:
                 raise SpotifyError(
-                    "Spotify returned invalid saved track information."
+                    "Spotify returned invalid saved item information."
                 ) from None
         return saved
 
-    async def set_track_saved(self, uri: str, saved: bool) -> None:
-        self._validate_track_uris([uri])
+    async def set_item_saved(self, uri: str, saved: bool) -> None:
+        self._validate_library_uris([uri])
         await self._api_request(
             "PUT" if saved else "DELETE",
             LIBRARY_URL,
@@ -733,18 +734,18 @@ class SpotifyClient:
             raise error
         if modify_library:
             if response.status_code >= 500:
-                raise LibraryWriteUncertain(LIKE_UNCERTAIN)
+                raise LibraryWriteUncertain(LIBRARY_WRITE_UNCERTAIN)
             if response.status_code == 403:
                 if (
                     "insufficient_scope"
                     in response.headers.get("WWW-Authenticate", "").lower()
                 ):
                     raise SignInRequired(
-                        "Spotify needs permission to save or remove songs."
+                        "Spotify needs permission to save or remove library items."
                     )
-                raise SpotifyError("Spotify denied changing your Liked Songs.")
+                raise SpotifyError("Spotify denied changing your library.")
             raise SpotifyError(
-                f"Spotify could not update Liked Songs ({response.status_code})."
+                f"Spotify could not update your library ({response.status_code})."
             )
         if url == LIBRARY_CONTAINS_URL:
             if (
@@ -756,7 +757,7 @@ class SpotifyClient:
                     "Spotify needs permission to read your saved library."
                 )
             raise SpotifyError(
-                f"Spotify could not check saved songs ({response.status_code})."
+                f"Spotify could not check saved items ({response.status_code})."
             )
         if playlist_write:
             if (
@@ -949,12 +950,14 @@ class SpotifyClient:
             if (
                 url == LIBRARY_URL
                 and params
-                and str(params.get("uris", "")).startswith("spotify:track:")
+                and str(params.get("uris", "")).startswith(
+                    ("spotify:track:", "spotify:album:")
+                )
             ):
-                raise LibraryWriteUncertain(LIKE_UNCERTAIN) from None
+                raise LibraryWriteUncertain(LIBRARY_WRITE_UNCERTAIN) from None
             if url == LIBRARY_CONTAINS_URL:
                 raise SpotifyError(
-                    "Cannot reach Spotify to check saved songs."
+                    "Cannot reach Spotify to check saved items."
                 ) from None
             if method == "DELETE" and url == LIBRARY_URL:
                 raise PlaylistWriteUncertain(REMOVAL_UNCERTAIN) from None

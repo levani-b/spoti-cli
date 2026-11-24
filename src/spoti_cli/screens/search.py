@@ -312,6 +312,10 @@ class Search(Vertical):
         self._track_page_failed = False
         self.query_one(TrackList).reset()
         shortcuts = "[↑/↓] Select  [Enter] Play  [Esc] Back"
+        if category is SearchCategory.ALBUM and result.uri:
+            shortcuts += (
+                "\n[↑ at first song] Album header  [f] Save / Unsave focused item"
+            )
         if category is SearchCategory.PLAYLIST and result.uri:
             shortcuts += "\n[P] Play playlist  [d] Remove song (editable playlists)"
         self.query_one("#detail-shortcuts", Static).update(shortcuts)
@@ -496,6 +500,31 @@ class Search(Vertical):
     def more_or_retry(self) -> None:
         if self.has_class("browse-artist") or self._track_page_failed:
             self.action_more_tracks()
+
+    def opened_album(self) -> SearchResult | None:
+        if (
+            self.display
+            and self.has_class("browse-tracks")
+            and self._detail_category is SearchCategory.ALBUM
+        ):
+            return self._detail_result
+        return None
+
+    def selected_album(self, rows: OptionList) -> SearchResult | None:
+        index = rows.highlighted
+        if index is None or not self.display:
+            return None
+        if rows.id == "artist-releases" and self.has_class("browse-artist"):
+            items = self._releases
+        elif (
+            rows.id == "search-results"
+            and self.category is SearchCategory.ALBUM
+            and not self.has_class("show-detail")
+        ):
+            items = self._results
+        else:
+            return None
+        return items[index] if index < len(items) else None
 
     def opened_playlist(self) -> tuple[int, SearchResult] | None:
         if (
