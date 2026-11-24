@@ -69,6 +69,11 @@ class OpenLibraryDetail(Message):
 
 
 class Library(Vertical):
+    class PageFinished(Message):
+        def __init__(self, category: SearchCategory) -> None:
+            super().__init__()
+            self.category = category
+
     def __init__(
         self,
         playback: LivePlayback,
@@ -122,7 +127,7 @@ class Library(Vertical):
             return self.playlist_rows
         return self.query_one(f"#list-{category}", OptionList)
 
-    def activate(self, category: SearchCategory) -> None:
+    def activate(self, category: SearchCategory) -> bool:
         self.category = category
         for section in CATEGORIES:
             self.query_one(f"#saved-{section}").display = section is category
@@ -130,6 +135,7 @@ class Library(Vertical):
             category is SearchCategory.TRACK and self._liked_dirty
         ):
             self.action_more()
+        return category in self._loading
 
     def saved_track_changed(self, uri: str, saved: bool) -> None:
         self._liked_revision += 1
@@ -290,6 +296,7 @@ class Library(Vertical):
                 self.playback.needs_sign_in = True
                 message += " Press Ctrl+G, then r to authorize."
             status.update(f"{message} [m] Retry")
+            self.post_message(self.PageFinished(category))
             return
         finally:
             self._loading.discard(category)
@@ -345,6 +352,8 @@ class Library(Vertical):
                 ),
                 None,
             )
+
+        self.post_message(self.PageFinished(category))
 
     def _replace_liked_tracks(self, items: list[SearchResult]) -> None:
         rows = self.query_one("#list-track", TrackList)

@@ -1,8 +1,11 @@
+import asyncio
 import json
 from time import time
 from urllib.parse import parse_qs
 
 import httpx
+import pytest
+from textual.color import Color
 from textual.widgets import OptionList, Static
 
 from spoti_cli.app import SpotiApp
@@ -12,6 +15,14 @@ from spoti_cli.screens.now_playing import NowPlaying
 from spoti_cli.spotify import auth as auth_module
 from spoti_cli.spotify.auth import LIBRARY_SCOPE, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import SpotifyClient
+from spoti_cli.spotify.search import (
+    ContextTrack,
+    LibraryPage,
+    SearchCategory,
+    SearchResult,
+    TrackPage,
+)
+from spoti_cli.theme import ACTIVE_GREEN
 
 
 def track(name: str, key: str, **fields) -> dict:
@@ -109,7 +120,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             assert labels.rstrip().endswith("Length")
             assert song.rstrip().endswith("2:00")
             assert rows.get_option_at_index(1).disabled
-            await pilot.press("f6", "down")
+            await pilot.press("down")
             await app.workers.wait_for_complete()
             await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
@@ -131,7 +142,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             assert app.screen is library
             assert library.search.has_class("show-detail")
             assert app.screen.query_one("#detail-tracks", OptionList).option_count == 1
-            await pilot.press("f6", "enter")
+            await pilot.press("enter")
             await app.workers.wait_for_complete()
             await pilot.press("escape")
             assert app.screen is library
@@ -223,3 +234,145 @@ async def test_library_permission_error_refresh_and_empty_states(
         "/v1/me/tracks",
         "/v1/me/albums",
     ]
+
+
+@pytest.mark.parametrize("category", [SearchCategory.ALBUM, SearchCategory.PLAYLIST])
+@pytest.mark.parametrize("leave_while_loading", [False, True])
+async def test_open_context_once_then_down(
+    category: SearchCategory, leave_while_loading: bool
+) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    uri = f"spotify:{category}:example"
+
+    async def saved_items(requested, offset):
+        return LibraryPage(
+            [SearchResult("Example", "Artist", uri)] if requested is category else [],
+            None,
+        )
+
+    async def load_tracks(requested, offset):
+        assert (requested, offset) == (uri, 0)
+        started.set()
+        await release.wait()
+        return TrackPage(
+            [
+                ContextTrack(0, SearchResult("First", "Artist", "spotify:track:first")),
+                ContextTrack(
+                    1, SearchResult("Second", "Artist", "spotify:track:second")
+                ),
+            ],
+            None,
+            2,
+        )
+
+    app = SpotiApp(LivePlayback(), context_tracks=load_tracks, saved_items=saved_items)
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+g")
+        await app.workers.wait_for_complete()
+        browser = app.screen
+        assert isinstance(browser, Browser)
+        if category is SearchCategory.ALBUM:
+            await pilot.press("tab", "down", "enter")
+            await app.workers.wait_for_complete()
+            assert browser.focused is browser.query_one("#list-album")
+        else:
+            await pilot.press("tab", "tab")
+            assert browser.focused is browser.query_one("#list-playlist")
+
+        await pilot.press("enter")
+        await asyncio.wait_for(started.wait(), 2)
+        tracks = browser.query_one("#detail-tracks", OptionList)
+        assert tracks.option_count == 0
+        assert browser.focused is browser.query_one("#detail-info")
+        if leave_while_loading:
+            await pilot.press("tab")
+            assert browser.focused is browser.query_one("#search-query")
+
+        release.set()
+        await app.workers.wait_for_complete()
+        await pilot.press("down")
+        assert tracks.option_count == 2
+        if leave_while_loading:
+            assert browser.focused is browser.query_one("#search-query")
+            assert tracks.highlighted == 0
+            active = "#sidebar-search"
+        else:
+            assert browser.focused is tracks
+            assert tracks.highlighted == 1
+            active = "#browser-content"
+
+        green = Color.parse(ACTIVE_GREEN)
+        assert [
+            section
+            for section in (
+                "#sidebar-search",
+                "#sidebar-library",
+                "#sidebar-playlists",
+                "#browser-content",
+            )
+            if browser.query_one(section).styles.border_top[1] == green
+        ] == [active]
+
+
+@pytest.mark.parametrize(
+    ("category", "selection", "leave_while_loading"),
+    [
+        (SearchCategory.ALBUM, "down", False),
+        (SearchCategory.TRACK, "home", False),
+        (SearchCategory.RECENT, "end", False),
+        (SearchCategory.ALBUM, "down", True),
+    ],
+)
+async def test_open_library_list_once_then_down(
+    category: SearchCategory, selection: str, leave_while_loading: bool
+) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    kind = "album" if category is SearchCategory.ALBUM else "track"
+
+    async def saved_items(requested, offset):
+        if requested is not category:
+            return LibraryPage([], None)
+        assert offset == 0
+        started.set()
+        await release.wait()
+        return LibraryPage(
+            [
+                SearchResult("First", "Artist", f"spotify:{kind}:first"),
+                SearchResult("Second", "Artist", f"spotify:{kind}:second"),
+            ],
+            None,
+        )
+
+    app = SpotiApp(LivePlayback(), saved_items=saved_items)
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+g", "tab", selection, "enter")
+        await asyncio.wait_for(started.wait(), 2)
+        browser = app.screen
+        assert isinstance(browser, Browser)
+        rows = browser.query_one(f"#list-{category}", OptionList)
+        assert rows.option_count == 0
+
+        if leave_while_loading:
+            await pilot.press("tab")
+            assert browser.focused is browser.query_one("#list-playlist")
+
+        release.set()
+        await app.workers.wait_for_complete()
+        await pilot.press("down")
+        assert rows.option_count == 2
+        if leave_while_loading:
+            assert browser.focused is browser.query_one("#list-playlist")
+            assert rows.highlighted == 0
+            active = "#sidebar-playlists"
+        else:
+            assert browser.focused is rows
+            assert rows.highlighted == 1
+            active = "#browser-content"
+        assert [widget.id for widget in browser.query(".active-section")] == [
+            active[1:]
+        ]
+        assert browser.query_one(active).styles.border_top[1] == Color.parse(
+            ACTIVE_GREEN
+        )

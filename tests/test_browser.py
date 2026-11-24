@@ -87,7 +87,6 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         await pilot.press("tab", "enter")
         await app.workers.wait_for_complete()
         rows = browser.query_one("#list-track", OptionList)
-        await pilot.press("tab", "tab")
         assert browser.focused is rows
         assert_active_section(browser, "content")
         assert rows.render_line(0).text.startswith("> First")

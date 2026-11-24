@@ -70,6 +70,7 @@ class Search(Vertical):
         self._context_uri: str | None = None
         self._next_offset: int | None = None
         self._loading_tracks = False
+        self.pending_track_focus = False
         self._track_page_failed = False
         self._detail_result: SearchResult | None = None
         self._detail_category: SearchCategory | None = None
@@ -143,6 +144,7 @@ class Search(Vertical):
     def back(self) -> bool:
         if self.has_class("browse-tracks") and self._artist is not None:
             self._detail_id += 1
+            self.pending_track_focus = False
             self._loading_tracks = False
             self.workers.cancel_group(self, "context-tracks")
             self.remove_class("browse-tracks")
@@ -158,6 +160,7 @@ class Search(Vertical):
     def _close_detail(self) -> None:
         self.remove_class("show-detail", "browse-tracks", "browse-artist")
         self._detail_id += 1
+        self.pending_track_focus = False
         self._loading_tracks = False
         self._loading_releases = False
         self._artist = None
@@ -315,6 +318,8 @@ class Search(Vertical):
         if self.context_tracks is None or result.uri is None:
             self.query_one("#detail-status", Static).update("Track list unavailable.")
         else:
+            self.pending_track_focus = True
+            self.screen.set_focus(self.query_one("#detail-info"), scroll_visible=False)
             self.action_more_tracks()
         self.post_message(self.ContentChanged())
 
@@ -550,6 +555,19 @@ class Search(Vertical):
         self._next_offset = rows.tracks[-1].position + 1 if rows.tracks else 0
         self.action_more_tracks()
 
+    def _finish_track_focus(self, rows: TrackList | None = None) -> None:
+        if not self.pending_track_focus:
+            return
+        self.pending_track_focus = False
+        if (
+            rows is not None
+            and self.screen.focused is self.query_one("#detail-info")
+            and self.app.screen_stack[-1:] == [self.screen]
+        ):
+            self.screen.set_focus(rows, scroll_visible=False)
+        else:
+            self.post_message(self.ContentChanged())
+
     @work(exclusive=True, group="context-tracks")
     async def _load_tracks(self, uri: str, offset: int, detail_id: int) -> None:
         status = self.query_one("#detail-status", Static)
@@ -564,6 +582,7 @@ class Search(Vertical):
                     self.playback.needs_sign_in = True
                     message += " Return to Now Playing and press r to authorize."
                 status.update(f"{message} [m] Retry")
+                self._finish_track_focus()
             return
         finally:
             if detail_id == self._detail_id:
@@ -590,8 +609,14 @@ class Search(Vertical):
                 rows.highlighted = next(
                     index for index, track in enumerate(rows.tracks) if track.result.uri
                 )
+            self._finish_track_focus(rows)
         if not page.tracks and page.next_offset is not None:
             self.action_more_tracks()
+        elif (
+            rows.highlighted is None
+            or rows.get_option_at_index(rows.highlighted).disabled
+        ):
+            self._finish_track_focus()
 
     def action_play_playlist(self) -> None:
         if self._context_uri and self._context_uri.startswith("spotify:playlist:"):

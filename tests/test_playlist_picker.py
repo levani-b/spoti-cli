@@ -107,7 +107,7 @@ async def select_source(app, pilot, source):
     if source in ("album", "playlist"):
         screen.query_one("#detail-tracks", TrackList).focus()
         await pilot.pause()
-    else:
+    elif source == "search":
         await pilot.press("f6")
     return screen
 

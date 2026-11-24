@@ -72,6 +72,7 @@ class Browser(Screen[None]):
         self._owner_detail_id: int | None = None
         self._mode = "search"
         self._detail_from: SearchCategory | None = None
+        self._pending_library_focus: SearchCategory | None = None
         self._return_to_search = False
         self._sidebar_focus = "search-query"
         self._query_timer: Timer | None = None
@@ -147,6 +148,8 @@ class Browser(Screen[None]):
         self._highlight_focus()
 
     def on_screen_suspend(self) -> None:
+        self._pending_library_focus = None
+        self.search.pending_track_focus = False
         self._highlight_section(None)
 
     def on_resize(self, event: Resize) -> None:
@@ -234,7 +237,7 @@ class Browser(Screen[None]):
         self.library.display = False
         self.search.display = True
         self.search.open_detail(event.category, event.result)
-        if not self._focus_section(3):
+        if not self.search.pending_track_focus and not self._focus_section(3):
             self._focus_section(2 if event.category is SearchCategory.PLAYLIST else 1)
         self._mark_open_item(
             event.category,
@@ -248,10 +251,26 @@ class Browser(Screen[None]):
         self._mode = "library"
         self.search.display = False
         self.library.display = True
-        self.library.activate(category)
+        self._pending_library_focus = None
+        loading = self.library.activate(category)
         self._mark_open_item(category)
         if not self._focus_section(3):
             self._focus_section(2 if category is SearchCategory.PLAYLIST else 1)
+            if loading and category is not SearchCategory.PLAYLIST:
+                self._pending_library_focus = category
+
+    @on(Library.PageFinished)
+    def _on_library_page_finished(self, event: Library.PageFinished) -> None:
+        if event.category is not self._pending_library_focus:
+            return
+        self._pending_library_focus = None
+        if (
+            self.library.display
+            and self.library.category is event.category
+            and self.focused is self.query_one("#browser-sections")
+            and self.app.screen_stack[-1:] == [self]
+        ):
+            self._focus_section(3)
 
     def action_focus_search(self) -> None:
         self._focus_section(0)
@@ -319,12 +338,23 @@ class Browser(Screen[None]):
             self.query_one(f"#{section}").set_class(position == index, "active-section")
 
     def _highlight_focus(self) -> None:
+        if (
+            self._pending_library_focus is not None
+            and self.focused is not self.query_one("#browser-sections")
+        ):
+            self._pending_library_focus = None
         index = (
             self._section_of(self.focused)
             if self.app.screen_stack[-1:] == [self]
             else None
         )
-        if index == 3 and self._content_target() is None:
+        waiting_on_header = (
+            self.search.pending_track_focus
+            and self.focused is self.query_one("#detail-info")
+        )
+        if not waiting_on_header:
+            self.search.pending_track_focus = False
+        if index == 3 and self._content_target() is None and not waiting_on_header:
             self._focus_section(
                 1 if self.search.has_class("show-detail") or self.library.display else 0
             )
