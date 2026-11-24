@@ -134,6 +134,7 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
         query.value = "old"
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=1)
+        await pilot.press("slash")
         query.value = "new"
         await pilot.press("enter")
         await app.workers.wait_for_complete()
@@ -276,6 +277,7 @@ async def test_tab_change_ignores_old_category_results() -> None:
         app.screen.query_one(Input).value = "relay"
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=1)
+        await pilot.press("slash")
         app.screen.query_one("#search-results", OptionList).focus()
         await pilot.press("2")
         await app.workers.wait_for_complete()

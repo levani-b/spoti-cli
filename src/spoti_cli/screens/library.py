@@ -44,9 +44,6 @@ ACTIVE_STYLE = Style(color="#edbc75", bold=True)
 class SidebarRows(OptionList):
     active_index: int | None = None
 
-    def on_focus(self) -> None:
-        self.scroll_to_highlight()
-
     def set_active(self, index: int | None) -> None:
         if index != self.active_index:
             self.active_index = index

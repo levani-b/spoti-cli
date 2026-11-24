@@ -1,5 +1,6 @@
 import asyncio
 
+from textual.color import Color
 from textual.widgets import Input, OptionList, ProgressBar, Static
 
 from spoti_cli.app import SpotiApp
@@ -9,6 +10,20 @@ from spoti_cli.screens.library import ACTIVE_STYLE, SidebarRows
 from spoti_cli.screens.now_playing import NowPlaying
 from spoti_cli.spotify.errors import SpotifyError
 from spoti_cli.spotify.search import LibraryPage, SearchCategory, SearchResult
+from spoti_cli.theme import ACTIVE_GREEN
+
+
+def assert_active_section(browser, name):
+    for section in ("search", "library", "playlists", "content"):
+        widget_id = "browser-content" if section == "content" else f"sidebar-{section}"
+        box = browser.query_one(f"#{widget_id}")
+        assert box.styles.border_top == (
+            "double",
+            Color.parse(ACTIVE_GREEN if section == name else "#b9aa7e"),
+        )
+        assert box.styles.border_title_color == Color.parse(
+            ACTIVE_GREEN if section == name else "#edbc75"
+        )
 
 
 async def test_browser_sidebar_playback_and_retained_state() -> None:
@@ -59,6 +74,8 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         ]
         assert [box.border_title for box in boxes] == ["Search", "Library", "Playlists"]
         assert all(box.styles.border_top[0] == "double" for box in boxes)
+        assert_active_section(browser, "search")
+        assert content.styles.border_top[1] == Color.parse("#b9aa7e")
         assert boxes[0].region.height < boxes[1].region.height
         assert content.region.width > sidebar.region.width
         assert (
@@ -67,10 +84,11 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         )
         assert browser.query_one("#browser-progress", ProgressBar).progress == 40
 
-        await pilot.press("down", "enter")
+        await pilot.press("tab", "enter")
         await app.workers.wait_for_complete()
         rows = browser.query_one("#list-track", OptionList)
         assert browser.focused is rows
+        assert_active_section(browser, "content")
         assert rows.render_line(0).text.startswith("> First")
         assert sections.active_index == 0
         sections.focus()
@@ -92,6 +110,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
 
         await pilot.press("f6")
         assert browser.focused in sidebar.walk_children()
+        assert_active_section(browser, "search")
         await pilot.press("f6")
         assert browser.focused is rows
         await pilot.press("ctrl+g")
@@ -149,7 +168,7 @@ async def test_browser_live_search_loading_empty_error_and_back() -> None:
         assert "Search is currently unavailable" in str(status.render())
 
         query.value = "artist"
-        await pilot.press("tab", "2")
+        await pilot.press("shift+tab", "2")
         await app.workers.wait_for_complete()
         rows = browser.query_one("#search-results", OptionList)
         await pilot.press("enter")
@@ -161,13 +180,92 @@ async def test_browser_live_search_loading_empty_error_and_back() -> None:
         assert browser.focused is rows
         assert query.value == "artist"
         assert browser.search.category is SearchCategory.ARTIST
-        await pilot.press("f6", "tab", "tab")
+        await pilot.press("shift+tab")
         assert browser.focused is browser.query_one("#list-playlist")
         await pilot.press("enter")
+        assert_active_section(browser, "content")
         assert "Side playlist" in str(
             browser.query_one("#detail-metadata", Static).render()
         )
         await pilot.press("escape")
         assert browser.focused is rows
         assert rows.highlighted == 0
+        assert_active_section(browser, "content")
         assert query.value == "artist"
+
+
+async def test_browser_cycles_sections_and_preserves_focus_during_search() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    commands = []
+
+    async def search(query, category):
+        started.set()
+        await release.wait()
+        return [SearchResult("First"), SearchResult("Second")]
+
+    async def saved(category, offset):
+        return LibraryPage(
+            [
+                SearchResult("First playlist", uri="spotify:playlist:first"),
+                SearchResult("Second playlist", uri="spotify:playlist:second"),
+            ],
+            None,
+        )
+
+    async def send(command, value):
+        commands.append(command)
+
+    app = SpotiApp(LivePlayback(send=send), search, saved_items=saved)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.press("ctrl+g")
+        await app.workers.wait_for_complete()
+        browser = app.screen
+        query = browser.query_one("#search-query", Input)
+        library = browser.query_one("#browser-sections", OptionList)
+        playlists = browser.query_one("#list-playlist", OptionList)
+        results = browser.query_one("#search-results", OptionList)
+        sections = [
+            ("search", query),
+            ("library", library),
+            ("playlists", playlists),
+            ("content", results),
+        ]
+        for key, order in (("tab", [1, 2, 3, 0]), ("shift+tab", [3, 2, 1, 0])):
+            for index in order:
+                await pilot.press(key)
+                name, widget = sections[index]
+                assert browser.focused is widget
+                assert_active_section(browser, name)
+
+        await pilot.click("#sidebar-library", offset=(0, 0))
+        assert browser.focused is library
+        assert_active_section(browser, "library")
+        await pilot.press("down")
+        assert library.highlighted == 1
+
+        await pilot.press("tab", "down")
+        assert playlists.highlighted == 1
+        await pilot.press("slash")
+        assert browser.focused is query
+        await pilot.press("slash", "p", "n", "q", "2")
+        assert query.value == "/pnq2"
+        assert commands == []
+        await pilot.press("enter")
+        await asyncio.wait_for(started.wait(), 2)
+        assert browser.focused is results
+        await pilot.press("shift+tab")
+        assert browser.focused is playlists
+
+        release.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert browser.focused is playlists
+        assert playlists.highlighted == 1
+        assert_active_section(browser, "playlists")
+        await pilot.press("tab", "down")
+        assert results.highlighted == 1
+        assert_active_section(browser, "content")
+        await pilot.click("#search-query")
+        assert browser.focused is query
+        assert_active_section(browser, "search")

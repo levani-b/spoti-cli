@@ -10,9 +10,10 @@ from textual.widgets import OptionList
 from textual.widgets.option_list import Option
 
 from ..spotify.search import ContextTrack
+from ..theme import ACTIVE_GREEN
 from .mini_player import format_time
 
-PLAYING_STYLE = Style(color="#39ff14")
+PLAYING_STYLE = Style(color=ACTIVE_GREEN)
 
 
 def option_index(strip: Strip) -> int | None:

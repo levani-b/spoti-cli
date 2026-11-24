@@ -17,6 +17,7 @@ from .screens.search import ArtistReleases, CatalogSearch, ContextTracks
 from .spotify.auth import SpotifyAuth, TokenStore
 from .spotify.client import SpotifyClient
 from .spotify.desktop import DesktopDiscovery, start_desktop
+from .theme import ACTIVE_GREEN
 
 
 class SpotiApp(App[None]):
@@ -44,6 +45,9 @@ class SpotiApp(App[None]):
         self.saved_items = saved_items
         self.desktop_startup = desktop_startup
         self.playlist_client = playlist_client
+
+    def get_theme_variable_defaults(self) -> dict[str, str]:
+        return {**super().get_theme_variable_defaults(), "active-green": ACTIVE_GREEN}
 
     def on_mount(self) -> None:
         if isinstance(self.playback, LivePlayback):

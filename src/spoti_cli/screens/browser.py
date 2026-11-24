@@ -2,9 +2,10 @@ from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
-from textual.events import Key, Resize
+from textual.events import Click, Resize
 from textual.screen import Screen
 from textual.timer import Timer
+from textual.widget import Widget
 from textual.widgets import Input, OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
@@ -19,12 +20,21 @@ from .remove_track import RemoveTrack
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
 from .track_list import PlayingRows, TrackList, TrackOption
 
+SECTIONS = ("sidebar-search", "sidebar-library", "sidebar-playlists", "browser-content")
+SIDEBAR_TARGETS = ("search-query", "browser-sections", "list-playlist")
+
+
+class ContentPanel(Vertical, can_focus=True):
+    pass
+
 
 class Browser(Screen[None]):
     BINDINGS = [
         *PLAYBACK_BINDINGS,
         Binding("ctrl+g", "app.pop_screen", "Now Playing", priority=True),
         Binding("escape", "back", "Back"),
+        Binding("tab", "cycle_section(1)", "Next section", priority=True),
+        Binding("shift+tab", "cycle_section(-1)", "Previous section", priority=True),
         Binding("f6", "focus_pane", "Switch pane"),
         Binding("slash", "focus_search", "Search"),
         Binding("L", "library", "Library"),
@@ -86,7 +96,8 @@ class Browser(Screen[None]):
                     section.border_title = "Playlists"
                     yield self.library.playlist_status
                     yield self.library.playlist_rows
-            with Vertical(id="browser-content"):
+            with ContentPanel(id="browser-content") as content:
+                content.border_title = "Content"
                 yield self.search
                 yield self.library
         with Vertical(id="browser-footer"):
@@ -107,12 +118,19 @@ class Browser(Screen[None]):
 
     def on_mount(self) -> None:
         self.library.display = False
+        self.watch(self, "focused", self._highlight_focus, init=False)
         self.query_one("#search-query", Input).focus()
         self._sync_player()
         self.set_interval(0.25, self._sync_player)
         self.set_interval(5, self._poll_playback)
         if self.library.saved_items is not None:
             self.library.action_more(SearchCategory.PLAYLIST)
+
+    def on_screen_resume(self) -> None:
+        self._highlight_focus()
+
+    def on_screen_suspend(self) -> None:
+        self._highlight_section(None)
 
     def on_resize(self, event: Resize) -> None:
         self.set_class(event.size.width < 48, "narrow")
@@ -131,9 +149,9 @@ class Browser(Screen[None]):
         self._mode = "search"
         self.search.display = True
         self.library.display = False
-        self._set_sidebar_active()
+        self._mark_open_item()
 
-    def _set_sidebar_active(
+    def _mark_open_item(
         self, category: SearchCategory | None = None, playlist_index: int | None = None
     ) -> None:
         sections = self.query_one("#browser-sections", SidebarRows)
@@ -148,45 +166,29 @@ class Browser(Screen[None]):
         sections.set_active(index)
         self.library.playlist_rows.set_active(playlist_index)
 
-    def _submit(self, value: str, *, focus_results: bool) -> None:
+    def _submit(self, value: str) -> None:
         self._query_timer = None
+        self.search.submit(value)
+
+    def _show_search_results(self) -> None:
         self._detail_from = None
-        self._show_search()
-        self.search.submit(value, focus_results=focus_results)
+        if self._mode != "search" or self.search.has_class("show-detail"):
+            self.search.clear_detail()
+            self._show_search()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self._cancel_query()
+        self._show_search_results()
         self.search.invalidate()
-        self._query_timer = self.set_timer(
-            0.35, lambda: self._submit(event.value, focus_results=False)
-        )
+        self._query_timer = self.set_timer(0.35, lambda: self._submit(event.value))
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         pending = self._cancel_query()
-        rows = self.search.query_one("#search-results", OptionList)
-        if (
-            not pending
-            and self._mode == "search"
-            and self.search.last_query == event.value.strip()
-            and not self.search.has_class("show-detail")
-            and rows.option_count
-        ):
-            rows.focus()
-        else:
-            self._submit(event.value, focus_results=True)
-
-    def on_key(self, event: Key) -> None:
-        if event.key == "down" and isinstance(self.focused, Input):
-            rows = self.search.query_one("#search-results", OptionList)
-            if (
-                self._mode == "search"
-                and not self.search.has_class("show-detail")
-                and rows.option_count
-            ):
-                rows.focus()
-            else:
-                self.query_one("#browser-sections", OptionList).focus()
-            event.stop()
+        detail_open = self.search.has_class("show-detail") or self._mode != "search"
+        self._show_search_results()
+        if pending or detail_open or self.search.last_query != event.value.strip():
+            self._submit(event.value)
+        self._focus_section(3)
 
     def on_option_list_option_highlighted(
         self, event: OptionList.OptionHighlighted
@@ -210,7 +212,7 @@ class Browser(Screen[None]):
         self.library.display = False
         self.search.display = True
         self.search.open_detail(event.category, event.result)
-        self._set_sidebar_active(
+        self._mark_open_item(
             event.category,
             event.index if event.category is SearchCategory.PLAYLIST else None,
         )
@@ -223,14 +225,10 @@ class Browser(Screen[None]):
         self.search.display = False
         self.library.display = True
         self.library.activate(category)
-        self._set_sidebar_active(category)
+        self._mark_open_item(category)
 
     def action_focus_search(self) -> None:
-        if self._mode != "search":
-            self.search.clear_detail()
-            self._detail_from = None
-            self._show_search()
-        self.query_one("#search-query", Input).focus()
+        self._focus_section(0)
 
     def action_library(self) -> None:
         self._show_library(self.library.category)
@@ -239,6 +237,8 @@ class Browser(Screen[None]):
         if self._mode == "search":
             self._cancel_query()
             self.search.action_category(CATEGORIES[index].value)
+            if self.query_one("#search-query", Input).value.strip():
+                self.query_one("#search-results", OptionList).focus()
         elif self._mode == "library" and index == 3:
             self._show_library(SearchCategory.RECENT)
         elif self._mode == "library":
@@ -276,34 +276,57 @@ class Browser(Screen[None]):
             return
         self.app.pop_screen()
 
-    def action_focus_pane(self) -> None:
-        sidebar = self.query_one("#browser-sidebar", Vertical)
-        if self.focused in sidebar.walk_children():
-            self._sidebar_focus = self.focused.id or "search-query"
-            if (
-                self._mode == "library"
-                and self.library.category is not SearchCategory.PLAYLIST
-            ):
-                self.library.rows(self.library.category).focus()
-                return
-            for identifier in (
-                "artist-releases",
-                "detail-tracks",
-                "detail-info",
-                "search-results",
-            ):
-                widget = self.search.query_one(f"#{identifier}")
-                if (
-                    self.search.display
-                    and widget.visible
-                    and widget.region.height
-                    and widget.can_focus
-                ):
-                    widget.focus()
-                    return
-            self.query_one("#browser-content", Vertical).focus()
+    def _section_of(self, widget: Widget | None) -> int | None:
+        while widget is not None and widget is not self:
+            if widget.id in SECTIONS:
+                return SECTIONS.index(widget.id)
+            widget = widget.parent if isinstance(widget.parent, Widget) else None
+        return None
+
+    def _highlight_section(self, index: int | None) -> None:
+        for position, section in enumerate(SECTIONS):
+            self.query_one(f"#{section}").set_class(position == index, "active-section")
+
+    def _highlight_focus(self) -> None:
+        index = (
+            self._section_of(self.focused)
+            if self.app.screen_stack[-1:] == [self]
+            else None
+        )
+        self._highlight_section(index)
+
+    def _focus_section(self, index: int) -> None:
+        if index < len(SIDEBAR_TARGETS):
+            target = self.query_one(f"#{SIDEBAR_TARGETS[index]}")
+        elif (
+            self.library.display
+            and self.library.category is not SearchCategory.PLAYLIST
+        ):
+            target = self.library.rows(self.library.category)
+        elif self.search.display:
+            target = self.search.focus_target()
         else:
-            sidebar.query_one(f"#{self._sidebar_focus}").focus()
+            target = self.query_one(ContentPanel)
+        self.set_focus(target, scroll_visible=False)
+
+    def action_cycle_section(self, direction: int) -> None:
+        current = self._section_of(self.focused)
+        if current is None:
+            current = -1 if direction > 0 else 0
+        self._focus_section((current + direction) % len(SECTIONS))
+
+    def action_focus_pane(self) -> None:
+        current = self._section_of(self.focused)
+        if current is not None and current < len(SIDEBAR_TARGETS):
+            self._sidebar_focus = SIDEBAR_TARGETS[current]
+            self._focus_section(3)
+        else:
+            self._focus_section(SIDEBAR_TARGETS.index(self._sidebar_focus))
+
+    def on_click(self, event: Click) -> None:
+        section = self._section_of(event.widget)
+        if section is not None and section != self._section_of(self.focused):
+            self._focus_section(section)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         if action == "remove_from_playlist":
@@ -319,7 +342,7 @@ class Browser(Screen[None]):
                 self.app.playlist_client is not None
                 and self._selected_track() is not None
             )
-        if action == "connect":
+        if action in ("connect", "focus_search"):
             return not isinstance(self.focused, Input)
         if action == "category":
             return not isinstance(self.focused, Input)

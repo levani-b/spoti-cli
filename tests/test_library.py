@@ -97,7 +97,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
         )
         async with app.run_test(size=(60, 20)) as pilot:
             await app.workers.wait_for_complete()
-            await pilot.press("ctrl+g", "down", "enter")
+            await pilot.press("ctrl+g", "tab", "enter")
             await app.workers.wait_for_complete()
             library = app.screen
             assert isinstance(library, Browser)
@@ -199,7 +199,7 @@ async def test_library_permission_error_refresh_and_empty_states(
             LivePlayback(fetch, auth.sign_in), saved_items=client.get_saved_items
         )
         async with app.run_test() as pilot:
-            await pilot.press("ctrl+g", "down", "enter")
+            await pilot.press("ctrl+g", "tab", "enter")
             await app.workers.wait_for_complete()
             status = app.screen.query_one("#status-track", Static)
             assert "then r to authorize" in str(status.render())

@@ -12,15 +12,6 @@ from ..spotify.search import ContextTrack
 
 class RemoveTrack(ModalScreen[int | None]):
     BINDINGS = [Binding("escape", "cancel", "Cancel")]
-    DEFAULT_CSS = """
-    RemoveTrack { align: center middle; background: $background 50%; }
-    #remove-dialog {
-        width: 62; max-width: 100%; height: auto;
-        border: double $accent; padding: 0 1;
-    }
-    #remove-dialog Static { height: auto; }
-    #remove-dialog Horizontal { height: 3; }
-    """
 
     def __init__(
         self,

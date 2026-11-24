@@ -177,18 +177,18 @@ class Search(Vertical):
         self._search_id += 1
         self.workers.cancel_group(self, "search")
 
-    def submit(self, query: str, *, focus_results: bool = True) -> None:
+    def submit(self, query: str) -> None:
         self.clear_detail()
         self.last_query = query.strip()
         self._search_id += 1
         self._results = []
         self._marked_results.pop("search-results", None)
         self.query_one("#search-results", OptionList).clear_options()
-        self._search(self.last_query, self.category, self._search_id, focus_results)
+        self._search(self.last_query, self.category, self._search_id)
 
     @work(exclusive=True, group="search")
     async def _search(
-        self, query: str, category: SearchCategory, search_id: int, focus_results: bool
+        self, query: str, category: SearchCategory, search_id: int
     ) -> None:
         if search_id != self._search_id:
             return
@@ -226,8 +226,6 @@ class Search(Vertical):
         if matches:
             status.update("")
             results.highlighted = 0
-            if self.display and not self.has_class("show-detail") and focus_results:
-                results.focus()
         else:
             status.update(f"No {category.label.lower()} found.")
 
@@ -312,6 +310,16 @@ class Search(Vertical):
             self.query_one("#detail-status", Static).update("Track list unavailable.")
         else:
             self.action_more_tracks()
+        self.focus_target().focus()
+
+    def focus_target(self) -> OptionList | VerticalScroll:
+        if self.has_class("browse-artist"):
+            return self.query_one("#artist-releases", OptionList)
+        if self.has_class("browse-tracks"):
+            return self.query_one(TrackList)
+        if self.has_class("show-detail"):
+            return self.query_one("#detail-info", VerticalScroll)
+        return self.query_one("#search-results", OptionList)
 
     def _show_metadata(self, result: SearchResult, category: SearchCategory) -> None:
         metadata = [f"{label}: {value}" for label, value in result.metadata]
@@ -328,7 +336,6 @@ class Search(Vertical):
         self.add_class("show-detail")
         detail = self.query_one("#detail-info", VerticalScroll)
         detail.scroll_home(animate=False)
-        detail.focus()
 
     def _update_track_header(
         self, result: SearchResult, category: SearchCategory, total: int | None = None
@@ -360,8 +367,7 @@ class Search(Vertical):
         self.query_one("#detail-shortcuts", Static).update(
             "[↑/↓] Select  [Enter] Open  [m] More/Retry  [Esc] Back"
         )
-        if self._releases:
-            self.query_one("#artist-releases", OptionList).focus()
+        self.focus_target().focus()
 
     def action_release_group(self, group: str) -> None:
         selected = ReleaseGroup(group)
@@ -449,8 +455,6 @@ class Search(Vertical):
             status.update("" if self._releases else f"No {group.label.lower()} found.")
         if self._releases and rows.highlighted is None:
             rows.highlighted = 0
-        if self._releases:
-            rows.focus()
 
     def action_more_tracks(self) -> None:
         if self.has_class("browse-artist"):
@@ -561,12 +565,6 @@ class Search(Vertical):
                 rows.highlighted = next(
                     index for index, track in enumerate(rows.tracks) if track.result.uri
                 )
-            if (
-                self.display
-                and offset == 0
-                and self.screen.focused is self.query_one("#detail-info")
-            ):
-                rows.focus()
         if not page.tracks and page.next_offset is not None:
             self.action_more_tracks()
 

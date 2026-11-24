@@ -246,7 +246,7 @@ Library OptionList > .option-list--option-highlighted {
     height: 100%;
 }
 
-.sidebar-section {
+.sidebar-section, #browser-content {
     border: double #b9aa7e;
     border-title-color: #edbc75;
 }
@@ -266,7 +266,6 @@ Library OptionList > .option-list--option-highlighted {
 #browser-content {
     width: 1fr;
     height: 100%;
-    border: double #b9aa7e;
 }
 
 #browser-content > Search, #browser-content > Library {
@@ -354,7 +353,7 @@ Browser.narrow #browser-content {
     height: 1fr;
 }
 
-PlaylistPicker {
+PlaylistPicker, RemoveTrack {
     align: center middle;
     background: transparent;
 }
@@ -364,10 +363,32 @@ PlaylistPicker {
     max-width: 52;
     height: 80%;
     max-height: 16;
-    border: double #b9aa7e;
-    border-title-color: #edbc75;
+}
+
+#remove-dialog {
+    width: 62;
+    max-width: 100%;
+    height: auto;
+    padding: 0 1;
+}
+
+#remove-dialog Static {
+    height: auto;
+}
+
+#remove-dialog Horizontal {
+    height: 3;
+}
+
+#playlist-picker-panel, #remove-dialog {
     background: ansi_default;
     color: ansi_default;
+}
+
+.sidebar-section.active-section, #browser-content.active-section,
+#playlist-picker-panel, #remove-dialog {
+    border: double $active-green;
+    border-title-color: $active-green;
 }
 
 #playlist-picker-filter, #playlist-picker-choices {

@@ -4,6 +4,7 @@ from time import time
 
 import httpx
 import pytest
+from textual.color import Color
 from textual.widgets import Input, OptionList, Static
 
 from spoti_cli.app import SpotiApp
@@ -28,6 +29,7 @@ from spoti_cli.spotify.search import (
     SearchResult,
     TrackPage,
 )
+from spoti_cli.theme import ACTIVE_GREEN
 
 TRACK = SearchResult("Track", "Artist", "spotify:track:abc")
 PLAYLIST = SearchResult("Owned Mix", "You", "spotify:playlist:owned")
@@ -121,13 +123,16 @@ async def test_picker_opens_and_cancels_from_track_lists(make_client, source) ->
             await pilot.press("a")
             await app.workers.wait_for_complete()
             assert isinstance(app.screen, PlaylistPicker)
-            assert (
-                app.screen.query_one("#playlist-picker-panel").border_title
-                == "Add to playlist"
-            )
+            panel = app.screen.query_one("#playlist-picker-panel")
+            assert panel.border_title == "Add to playlist"
+            assert panel.styles.border_top == ("double", Color.parse(ACTIVE_GREEN))
+            assert panel.styles.border_title_color == Color.parse(ACTIVE_GREEN)
+            content = browser.query_one("#browser-content")
+            assert content.styles.border_top[1] == Color.parse("#b9aa7e")
             await pilot.press("escape")
             assert app.screen is browser and browser.focused is rows
             assert rows.highlighted == selected
+            assert content.styles.border_top[1] == Color.parse(ACTIVE_GREEN)
 
 
 async def test_picker_paginates_filters_and_submits_once(make_client) -> None:
@@ -358,6 +363,9 @@ async def test_remove_playlist_track(make_client, scenario):
             await app.workers.wait_for_complete()
             assert isinstance(app.screen, RemoveTrack)
             if scenario == "cancel":
+                dialog = app.screen.query_one("#remove-dialog")
+                assert dialog.styles.border_top == ("double", Color.parse(ACTIVE_GREEN))
+                assert dialog.styles.border_title_color == Color.parse(ACTIVE_GREEN)
                 await pilot.press("escape")
             else:
                 if scenario == "changed":
