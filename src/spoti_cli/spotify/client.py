@@ -167,8 +167,24 @@ class SpotifyClient:
             volume = device.get("volume_percent")
             shuffle = data.get("shuffle_state")
             repeat = data.get("repeat_state")
+            album = item.get("album")
+            images = album.get("images") if isinstance(album, dict) else None
+            artwork_url = (
+                next(
+                    (
+                        url
+                        for image in reversed(images)
+                        if isinstance(image, dict)
+                        and isinstance(url := image.get("url"), str)
+                        and url.startswith("https://")
+                    ),
+                    None,
+                )
+                if isinstance(images, list)
+                else None
+            )
             return PlaybackSnapshot(
-                Track(title, artist, duration, item.get("uri")),
+                Track(title, artist, duration, item.get("uri"), artwork_url),
                 max(0, min(position, duration)),
                 data.get("is_playing") is True,
                 device.get("is_restricted") is True,

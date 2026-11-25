@@ -2,6 +2,7 @@ from textual.widgets import ProgressBar, Static
 
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import FakePlayback
+from spoti_cli.widgets.artwork import AlbumArtwork, _cover, _placeholder
 
 
 async def test_now_playing_layout_adapts_to_terminal_size() -> None:
@@ -12,13 +13,12 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
         player = screen.query_one("#player")
         header = screen.query_one("#header", Static)
         artwork = screen.query_one("#artwork")
-        pixels = artwork.query_one("#artwork-pixels", Static)
-        label = artwork.query_one("#artwork-label", Static)
+        pixels = artwork.query_one(AlbumArtwork)
         track_info = screen.query_one("#track-info")
         shortcuts = screen.query_one("#shortcuts", Static)
 
         assert str(header.render()) == "spoti-cli"
-        assert str(label.render()) == "Album artwork placeholder"
+        assert not artwork.query("#artwork-label")
         assert str(shortcuts.render()) == "[p] Play/Pause   [q] Quit"
         assert player.styles.border_top[0] == "double"
         for section in (header, artwork, track_info):
@@ -27,16 +27,40 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
         assert artwork.region.bottom <= track_info.region.y
         assert track_info.region.bottom <= shortcuts.region.y
         assert pixels.display
+        original = str(pixels.render())
+        assert "▀" in original
+        assert len(original.splitlines()) == 6
+        assert pixels.size.height == 13
+        assert pixels.styles.content_align_horizontal == "center"
+        assert pixels.styles.text_align == "center"
         assert player.region.width < screen.size.width
 
         await pilot.resize_terminal(30, 14)
-        assert not pixels.display
-        assert label.display
+        assert pixels.display
+        assert pixels.size.height == 3
         assert player.region.width <= screen.size.width
-        assert shortcuts.region.bottom <= screen.size.height
+
+        await pilot.resize_terminal(10, 24)
+        assert pixels.display
+        narrow_lines = str(pixels.render()).splitlines()
+        assert narrow_lines
+        assert max(map(len, narrow_lines)) <= pixels.size.width
+        assert len(narrow_lines) < len(original.splitlines())
 
         await pilot.resize_terminal(80, 24)
         assert pixels.display
+        assert str(pixels.render()) == original
+
+
+def test_placeholder_cache_reuses_rendering_at_the_same_width() -> None:
+    assert _placeholder(12) is _placeholder(12)
+    assert _placeholder(8) is not _placeholder(12)
+
+
+def test_cover_preserves_non_square_aspect_ratios() -> None:
+    rgb = bytes((25, 50, 100)) * (28 * 14)
+    assert _cover((28, 14), rgb, 28).plain.splitlines() == ["▀" * 28] * 7
+    assert _cover((14, 28), rgb, 28).plain.splitlines() == ["▀" * 14] * 14
 
 
 async def test_now_playing_keyboard_controls() -> None:
@@ -44,7 +68,7 @@ async def test_now_playing_keyboard_controls() -> None:
     playback = FakePlayback(clock=lambda: now)
     app = SpotiApp(playback)
 
-    async with app.run_test(size=(36, 15)) as pilot:
+    async with app.run_test(size=(36, 24)) as pilot:
         title = app.screen.query_one("#track-title", Static)
         artist = app.screen.query_one("#track-artist", Static)
         status = app.screen.query_one("#playback-status", Static)
@@ -55,7 +79,10 @@ async def test_now_playing_keyboard_controls() -> None:
         assert "Paused" in str(status.render())
         assert str(time_label.render()) == "0:00 / 3:44"
 
+        artwork = app.screen.query_one(AlbumArtwork)
+        initial_artwork = artwork.render()
         await pilot.press("p")
+        assert artwork.render() is initial_artwork
         assert "Playing" in str(status.render())
         now += 5
         await pilot.press("p")

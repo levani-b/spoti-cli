@@ -1,3 +1,4 @@
+import httpx
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -7,6 +8,7 @@ from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
+from ..widgets.artwork import AlbumArtwork
 from .mini_player import format_time
 
 PLAYBACK_BINDINGS = [
@@ -26,9 +28,14 @@ class NowPlaying(Screen[None]):
         Binding("ctrl+g", "open_browser", "Browser"),
     ]
 
-    def __init__(self, playback: FakePlayback | LivePlayback) -> None:
+    def __init__(
+        self,
+        playback: FakePlayback | LivePlayback,
+        artwork_http: httpx.AsyncClient | None = None,
+    ) -> None:
         super().__init__()
         self.playback = playback
+        self.artwork_http = artwork_http
         self._shown_snapshot = None
         self._shown_position = -1
         self._shown_status = ""
@@ -39,11 +46,7 @@ class NowPlaying(Screen[None]):
         with Vertical(id="player"):
             yield Static("spoti-cli", id="header")
             with Vertical(id="artwork"):
-                yield Static(
-                    "░▒▓████▓▒░\n▓██░▒▒░██▓\n░▒▓████▓▒░",
-                    id="artwork-pixels",
-                )
-                yield Static("Album artwork placeholder", id="artwork-label")
+                yield AlbumArtwork(self.artwork_http, id="artwork-pixels")
             with Vertical(id="track-info"):
                 yield Static("Now Playing", id="heading")
                 yield Static(
@@ -74,8 +77,8 @@ class NowPlaying(Screen[None]):
             yield Static(shortcuts, id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
-        minimum_height = 20 if isinstance(self.playback, LivePlayback) else 17
-        self.set_class(event.size.height < minimum_height, "compact")
+        for artwork in self.query(AlbumArtwork):
+            artwork.fit(event.size.height)
 
     def on_mount(self) -> None:
         self.refresh_playback()
@@ -163,6 +166,7 @@ class NowPlaying(Screen[None]):
             and self.playback.snapshot is not self._shown_snapshot
         ):
             self._shown_snapshot = self.playback.snapshot
+            self.query_one(AlbumArtwork).show_url(track.artwork_url if track else None)
             self.query_one("#track-title", Static).update(track.title if track else "—")
             self.query_one("#track-artist", Static).update(
                 track.artist if track else "—"

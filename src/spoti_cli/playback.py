@@ -42,6 +42,7 @@ class Track:
     artist: str
     duration: float
     uri: str | None = None
+    artwork_url: str | None = None
 
 
 @dataclass(frozen=True)

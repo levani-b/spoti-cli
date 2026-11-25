@@ -1,11 +1,13 @@
 import asyncio
 import base64
 import hashlib
+from io import BytesIO
 from time import time
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from PIL import Image
 from textual.widgets import ProgressBar, Static
 
 from spoti_cli.app import SpotiApp
@@ -14,6 +16,7 @@ from spoti_cli.spotify import auth as auth_module
 from spoti_cli.spotify.auth import REDIRECT_URI, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import PLAYER_URL, SpotifyClient
 from spoti_cli.spotify.errors import RateLimited, SignInRequired
+from spoti_cli.widgets.artwork import AlbumArtwork
 
 
 async def test_loopback_ignores_invalid_path_and_state(monkeypatch) -> None:
@@ -496,3 +499,87 @@ async def test_unsupported_extended_actions_do_not_send_writes(tmp_path) -> None
         ):
             await playback.command(command)
             assert message in playback.message
+
+
+async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
+    images = {}
+    for name, color in (("first", "red"), ("second", "blue")):
+        image = BytesIO()
+        Image.new("RGB", (8, 8), color).save(image, format="PNG")
+        images[name] = image.getvalue()
+
+    requests = []
+    album = "first"
+    playing = True
+    started = asyncio.Event()
+    release = asyncio.Event()
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("token", "refresh", time() + 3600, SCOPE))
+
+    async def respond(request):
+        if str(request.url) == PLAYER_URL:
+            return httpx.Response(
+                200,
+                json={
+                    "item": {
+                        "name": album,
+                        "duration_ms": 60_000,
+                        "album": {"images": [{"url": f"https://i.scdn.co/{album}"}]},
+                    },
+                    "is_playing": playing,
+                },
+            )
+        assert "Authorization" not in request.headers
+        name = request.url.path.removeprefix("/")
+        requests.append(name)
+        if name == "first" and requests == ["first"]:
+            started.set()
+            await release.wait()
+        return httpx.Response(200, content=images.get(name, b"invalid image"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        app = SpotiApp(LivePlayback(client.get_playback), artwork_http=http)
+        async with app.run_test() as pilot:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            artwork = app.screen.query_one(AlbumArtwork)
+            await pilot.resize_terminal(80, 30)
+            placeholder = str(artwork.render())
+            section_height = artwork.size.height
+
+            async def refresh():
+                await pilot.press("r")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            album = "second"
+            await refresh()
+            release.set()
+            await pilot.pause()
+            cover = artwork.render()
+            assert str(cover).splitlines() == ["▀" * 28] * 14
+            assert artwork.size.height == section_height
+            await pilot.resize_terminal(20, 30)
+            narrow_width = artwork.content_size.width // 2 * 2
+            assert narrow_width < 28
+            assert str(artwork.render()).splitlines() == ["▀" * narrow_width] * (
+                narrow_width // 2
+            )
+            await pilot.resize_terminal(80, 30)
+            assert str(artwork.render()) == str(cover)
+            cover = artwork.render()
+
+            playing = False
+            await refresh()
+            assert artwork.render() is cover
+            assert requests == ["first", "second"]
+
+            album = "invalid"
+            await refresh()
+            assert str(artwork.render()) == placeholder
+            assert artwork.size.height == section_height
+
+            album = "second"
+            await refresh()
+            assert str(artwork.render()) == str(cover)
+            assert requests == ["first", "second", "invalid"]

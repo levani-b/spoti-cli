@@ -26,15 +26,7 @@ NowPlaying, Browser {
 }
 
 #artwork-pixels {
-    color: #8398b2;
-}
-
-#artwork-label {
-    color: #b9aa7e;
-}
-
-NowPlaying.compact #artwork-pixels {
-    display: none;
+    content-align: center middle;
 }
 
 #track-info, #shortcuts {
