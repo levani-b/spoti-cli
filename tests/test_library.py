@@ -135,7 +135,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             albums = library.query_one("#list-album", OptionList)
             assert (
                 str(albums.get_option_at_index(0).prompt)
-                == "> Example Album · Artist · 2024"
+                == "  Example Album · Artist · 2024"
             )
             await pilot.press("1", "2", "enter")
             await app.workers.wait_for_complete()

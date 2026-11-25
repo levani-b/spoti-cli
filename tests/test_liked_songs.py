@@ -201,7 +201,7 @@ async def test_like_syncs_with_liked_songs_and_ignores_rapid_presses(tmp_path):
             await app.workers.wait_for_complete()
             assert liked.option_count == 0
             assert browser.focused is browser.query_one("#browser-sections")
-            assert results.render_line(0).text.startswith("> Example Song")
+            assert results.render_line(0).text.startswith("  Example Song")
             assert writes == ["PUT", "DELETE"]
             await pilot.pause()
             assert any(

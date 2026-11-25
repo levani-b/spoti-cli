@@ -55,13 +55,16 @@ class TrackOption(Option):
 
 
 class PlayingRows(OptionList):
-    render_cursor_marker = False
+    show_marker_without_focus = False
     _playing_uri: str | None = None
 
     def show_playing(self, uri: str | None) -> None:
         if self._playing_uri != uri:
             self._playing_uri = uri
             self.refresh()
+
+    def _cursor_visible(self) -> bool:
+        return self.show_marker_without_focus or self.screen.focused is self
 
     def render_line(self, y: int) -> Strip:
         strip = super().render_line(y)
@@ -70,9 +73,11 @@ class PlayingRows(OptionList):
             return strip
         option = self.get_option_at_index(index)
         if (
-            self.render_cursor_marker
-            and index == self.highlighted
+            index == self.highlighted
             and not option.disabled
+            and self._cursor_visible()
+            and self.app.screen_stack[-1:] == [self.screen]
+            and (y == 0 or option_index(super().render_line(y - 1)) != index)
         ):
             strip = Strip.join(
                 (Strip([Segment(">", next(iter(strip)).style)], 1), strip.crop(1))
@@ -125,8 +130,6 @@ class PagedOptionList(PlayingRows):
 
 
 class TrackList(PagedOptionList):
-    render_cursor_marker = True
-
     def __init__(self, *, id: str = "detail-tracks") -> None:
         super().__init__(id=id, compact=True)
         self.tracks: list[ContextTrack] = []

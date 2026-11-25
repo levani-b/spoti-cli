@@ -17,6 +17,7 @@ from ..spotify.search import ContextTrack, LibraryPage, SearchCategory, SearchRe
 from .mini_player import MiniPlayer
 from .track_list import (
     PagedOptionList,
+    PlayingRows,
     TrackColumns,
     TrackList,
     option_index,
@@ -41,13 +42,19 @@ TRACK_CATEGORIES = (SearchCategory.TRACK, SearchCategory.RECENT)
 ACTIVE_STYLE = Style(color="#edbc75", bold=True)
 
 
-class SidebarRows(OptionList):
+class SidebarRows(PlayingRows):
     active_index: int | None = None
+    content_sidebar: Callable[[], "SidebarRows | None"] | None = None
 
     def set_active(self, index: int | None) -> None:
         if index != self.active_index:
             self.active_index = index
             self.refresh()
+
+    def _cursor_visible(self) -> bool:
+        return super()._cursor_visible() or (
+            self.content_sidebar is not None and self.content_sidebar() is self
+        )
 
     def render_line(self, y: int) -> Strip:
         strip = super().render_line(y)
@@ -94,7 +101,6 @@ class Library(Vertical):
         self._visited: set[SearchCategory] = set()
         self._loading: set[SearchCategory] = set()
         self._failed: set[SearchCategory] = set()
-        self._markers: dict[str, int] = {}
         self._playing = False
         self._refresh_playlists_pending = False
         self._removed_playlist_uris: set[str] = set()
@@ -122,7 +128,7 @@ class Library(Vertical):
                         )
                         yield TrackList(id=f"list-{category}")
                     else:
-                        yield OptionList(id=f"list-{category}")
+                        yield PlayingRows(id=f"list-{category}")
 
     def rows(self, category: SearchCategory) -> OptionList:
         if category is SearchCategory.PLAYLIST:
@@ -242,7 +248,6 @@ class Library(Vertical):
         scroll = rows.scroll_y
         self._removed_playlist_uris.add(uri)
         items.pop(index)
-        self._markers.pop(rows.id, None)
         rows.clear_options()
         rows.add_options(self._option(item, category) for item in items)
         if selected is not None:
@@ -389,7 +394,6 @@ class Library(Vertical):
                 ]
             )
         else:
-            self._markers.pop(rows.id, None)
             rows.clear_options()
             rows.add_options(self._option(item, category) for item in items)
         if selected is not None and items:
@@ -397,8 +401,6 @@ class Library(Vertical):
                 (i for i, item in enumerate(items) if item.uri and item.uri == uri),
                 min(selected, len(items) - 1),
             )
-            if not isinstance(rows, TrackList):
-                self.mark(rows)
             rows.scroll_to(y=scroll, animate=False, immediate=True)
 
     @staticmethod
@@ -420,25 +422,6 @@ class Library(Vertical):
         if not item.uri:
             label += " [unavailable]"
         return Option(Text(f"  {label}"), disabled=not item.uri)
-
-    def on_option_list_option_highlighted(
-        self, event: OptionList.OptionHighlighted
-    ) -> None:
-        self.mark(event.option_list)
-
-    def mark(self, rows: OptionList) -> None:
-        if isinstance(rows, TrackList):
-            return
-        highlighted = rows.highlighted
-        previous = self._markers.get(rows.id)
-        if highlighted is None or highlighted == previous:
-            return
-        if previous is not None:
-            prompt = str(rows.get_option_at_index(previous).prompt)
-            rows.replace_option_prompt_at_index(previous, Text(f"  {prompt[2:]}"))
-        prompt = str(rows.get_option_at_index(highlighted).prompt)
-        rows.replace_option_prompt_at_index(highlighted, Text(f"> {prompt[2:]}"))
-        self._markers[rows.id] = highlighted
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         self.select(self.category, event.option_index)

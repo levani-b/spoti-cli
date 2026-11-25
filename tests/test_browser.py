@@ -1,6 +1,7 @@
 import asyncio
 
 from textual.color import Color
+from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, ProgressBar, Static
 
 from spoti_cli.app import SpotiApp
@@ -8,8 +9,15 @@ from spoti_cli.playback import LivePlayback, PlaybackCommand, PlaybackSnapshot, 
 from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.library import ACTIVE_STYLE, SidebarRows
 from spoti_cli.screens.now_playing import NowPlaying
+from spoti_cli.screens.track_list import PlayingRows
 from spoti_cli.spotify.errors import SpotifyError
-from spoti_cli.spotify.search import LibraryPage, SearchCategory, SearchResult
+from spoti_cli.spotify.search import (
+    ContextTrack,
+    LibraryPage,
+    SearchCategory,
+    SearchResult,
+    TrackPage,
+)
 from spoti_cli.theme import ACTIVE_GREEN
 
 
@@ -98,6 +106,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
             segment.style and segment.style.color == ACTIVE_STYLE.color
             for segment in sections.render_line(0)
         )
+        assert sections.render_line(0).text.startswith("  Liked Songs")
         assert sections.render_line(1).text.startswith("> Saved Albums")
         rows.focus()
         await pilot.press("down", "p")
@@ -348,3 +357,183 @@ async def test_focus_returns_to_search_when_results_are_cleared() -> None:
         await pilot.press("tab")
         assert browser.focused is field
         assert_active_section(browser, "search")
+
+
+def visible_selection_markers(browser):
+    return [
+        (rows.id, line.text.strip())
+        for rows in browser.query(PlayingRows)
+        if rows.region.height
+        for y in range(rows.size.height)
+        if (line := rows.render_line(y)).text.startswith("> ")
+    ]
+
+
+async def test_browser_selection_follows_focus_while_opened_items_stay_marked() -> None:
+    album = SearchResult("Saved record", uri="spotify:album:record")
+    tracks = [
+        ContextTrack(0, SearchResult("First song", uri="spotify:track:first"), 1000),
+        ContextTrack(1, SearchResult("Second song", uri="spotify:track:second"), 1000),
+    ]
+
+    async def saved(category, offset):
+        return LibraryPage(
+            {
+                SearchCategory.PLAYLIST: [
+                    SearchResult("Playlist 1", uri="spotify:playlist:first"),
+                    SearchResult("Playlist 2", uri="spotify:playlist:second"),
+                ],
+                SearchCategory.ALBUM: [album],
+            }.get(category, []),
+            None,
+        )
+
+    async def search(query, category):
+        return [tracks[0].result]
+
+    async def context(uri, offset):
+        return TrackPage(tracks, None)
+
+    app = SpotiApp(LivePlayback(), search, context, saved_items=saved)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.press("ctrl+g")
+        await app.workers.wait_for_complete()
+        browser = app.screen
+        sidebar = browser.query_one("#list-playlist", SidebarRows)
+        library = browser.query_one("#browser-sections", SidebarRows)
+        assert visible_selection_markers(browser) == []
+        assert_active_section(browser, "search")
+
+        await pilot.press("tab")
+        assert visible_selection_markers(browser) == [
+            ("browser-sections", "> Liked Songs")
+        ]
+        await pilot.press("tab")
+        assert visible_selection_markers(browser) == [("list-playlist", "> Playlist 1")]
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        markers = visible_selection_markers(browser)
+        assert [marker[0] for marker in markers] == ["list-playlist", "detail-tracks"]
+        assert markers[0][1] == "> Playlist 1"
+        assert markers[1][1].startswith("> First song")
+        assert_active_section(browser, "content")
+        assert sidebar.active_index == 0
+        assert any(
+            seg.style and seg.style.color == ACTIVE_STYLE.color
+            for seg in sidebar.render_line(0)
+        )
+
+        await pilot.press("down")
+        assert visible_selection_markers(browser)[1][1].startswith("> Second song")
+        await pilot.press("tab")
+        assert visible_selection_markers(browser) == []
+        assert_active_section(browser, "search")
+        await pilot.press("tab")
+        assert visible_selection_markers(browser) == [
+            ("browser-sections", "> Liked Songs")
+        ]
+        assert_active_section(browser, "library")
+        await pilot.press("tab")
+        assert visible_selection_markers(browser) == [("list-playlist", "> Playlist 1")]
+        await pilot.press("down")
+        assert visible_selection_markers(browser) == [("list-playlist", "> Playlist 2")]
+        assert_active_section(browser, "playlists")
+        assert any(
+            seg.style and seg.style.color == ACTIVE_STYLE.color
+            for seg in sidebar.render_line(0)
+        )
+        await pilot.press("slash")
+        assert visible_selection_markers(browser) == []
+        assert_active_section(browser, "search")
+        await pilot.press("tab", "tab")
+        assert visible_selection_markers(browser) == [("list-playlist", "> Playlist 2")]
+        assert sidebar.highlighted == 1
+        assert sidebar.active_index == 0
+        assert browser.search.opened_playlist()[1].name == "Playlist 1"
+        await pilot.press("tab")
+        markers = visible_selection_markers(browser)
+        assert [marker[0] for marker in markers] == ["list-playlist", "detail-tracks"]
+        assert markers[0][1] == "> Playlist 2"
+        assert markers[1][1].startswith("> Second song")
+        assert_active_section(browser, "content")
+        assert browser.search.opened_playlist()[1].name == "Playlist 1"
+        await pilot.press("shift+tab", "enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert sidebar.active_index == 1
+        assert browser.search.opened_playlist()[1].name == "Playlist 2"
+
+        await app.push_screen(ModalScreen())
+        await pilot.pause()
+        assert visible_selection_markers(browser) == []
+        assert_active_section(browser, None)
+        await app.pop_screen()
+        await pilot.pause()
+        assert [marker[0] for marker in visible_selection_markers(browser)] == [
+            "list-playlist",
+            "detail-tracks",
+        ]
+        assert_active_section(browser, "content")
+
+        await pilot.press("slash")
+        assert visible_selection_markers(browser) == []
+        browser.query_one("#search-query", Input).value = "First song"
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        assert library.active_index is None and sidebar.active_index is None
+        await pilot.press("shift+tab")
+        assert visible_selection_markers(browser) == [
+            ("search-results", "> First song")
+        ]
+
+        await pilot.press("tab", "tab")
+        assert visible_selection_markers(browser) == [
+            ("browser-sections", "> Liked Songs")
+        ]
+        await pilot.press("down")
+        assert visible_selection_markers(browser) == [
+            ("browser-sections", "> Saved Albums")
+        ]
+        assert library.active_index is None
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert library.active_index == 1
+        assert visible_selection_markers(browser) == [
+            ("browser-sections", "> Saved Albums"),
+            ("list-album", "> Saved record"),
+        ]
+        assert_active_section(browser, "content")
+        await pilot.press("tab", "tab")
+        assert visible_selection_markers(browser) == [
+            ("browser-sections", "> Saved Albums"),
+        ]
+        await pilot.press("up")
+        assert visible_selection_markers(browser) == [
+            ("browser-sections", "> Liked Songs"),
+        ]
+        assert library.active_index == 1
+        await pilot.press("tab", "tab")
+        assert visible_selection_markers(browser) == [
+            ("browser-sections", "> Liked Songs"),
+            ("list-album", "> Saved record"),
+        ]
+        await pilot.press("up")
+        assert browser.focused is browser.query_one("#list-album")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert library.active_index == 1
+        assert [marker[0] for marker in visible_selection_markers(browser)] == [
+            "browser-sections",
+            "detail-tracks",
+        ]
+        assert visible_selection_markers(browser)[0][1] == "> Liked Songs"
+        await pilot.press("slash")
+        assert visible_selection_markers(browser) == []
+        browser.query_one("#search-query", Input).value = "Second query"
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        assert library.active_index is None and sidebar.active_index is None
+        assert visible_selection_markers(browser) == []

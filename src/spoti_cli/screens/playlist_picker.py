@@ -44,7 +44,7 @@ class PlaylistPicker(ModalScreen[str | None]):
             yield Input(placeholder="Filter playlists", id="playlist-picker-filter")
             yield Static(id="playlist-picker-status", markup=False)
             rows = PagedOptionList(id="playlist-picker-choices", compact=True)
-            rows.render_cursor_marker = True
+            rows.show_marker_without_focus = True
             yield rows
             yield Static(
                 "[↑/↓] Select  [Enter] Add  [Esc] Cancel",

@@ -130,6 +130,8 @@ class Browser(Screen[None]):
             )
 
     def on_mount(self) -> None:
+        for rows in self.query(SidebarRows):
+            rows.content_sidebar = self._content_sidebar
         self.library.display = False
         self.watch(self, "focused", self._highlight_focus, init=False)
         self.query_one("#search-query", Input).focus()
@@ -141,11 +143,15 @@ class Browser(Screen[None]):
 
     def on_screen_resume(self) -> None:
         self._highlight_focus()
+        if isinstance(self.focused, PlayingRows):
+            self.focused.refresh()
 
     def on_screen_suspend(self) -> None:
         self._pending_library_focus = None
         self.search.pending_track_focus = False
         self._highlight_section(None)
+        if isinstance(self.focused, PlayingRows):
+            self.focused.refresh()
 
     def on_resize(self, event: Resize) -> None:
         self.set_class(event.size.width < 48, "narrow")
@@ -210,12 +216,6 @@ class Browser(Screen[None]):
             self._submit(event.value)
         self._focus_section(3)
 
-    def on_option_list_option_highlighted(
-        self, event: OptionList.OptionHighlighted
-    ) -> None:
-        if event.option_list.id in ("browser-sections", "list-playlist"):
-            self.library.mark(event.option_list)
-
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if event.option_list.id == "browser-sections":
             if event.option.id is not None:
@@ -256,6 +256,12 @@ class Browser(Screen[None]):
 
     @on(Library.PageFinished)
     def _on_library_page_finished(self, event: Library.PageFinished) -> None:
+        if event.category is SearchCategory.PLAYLIST:
+            opened = self.search.opened_playlist()
+            if opened is not None:
+                self.library.playlist_rows.set_active(
+                    self.library.playlist_index(opened[1].uri)
+                )
         if event.category is not self._pending_library_focus:
             return
         self._pending_library_focus = None
@@ -305,6 +311,8 @@ class Browser(Screen[None]):
         if self._cancel_query():
             self.search.invalidate()
         if self.search.display and self.search.back():
+            if self._mode == "search" and not self.search.has_class("show-detail"):
+                self._mark_open_item()
             return
         if self._detail_from is not None:
             if self._return_to_search:
@@ -328,7 +336,20 @@ class Browser(Screen[None]):
             widget = widget.parent if isinstance(widget.parent, Widget) else None
         return None
 
+    def _content_sidebar(self) -> SidebarRows | None:
+        if self._section_of(self.focused) != 3:
+            return None
+        if self._mode == "detail" and self._detail_from is SearchCategory.PLAYLIST:
+            return self.library.playlist_rows
+        if self._mode == "library" or (
+            self._mode == "detail" and self._detail_from is SearchCategory.ALBUM
+        ):
+            return self.query_one("#browser-sections", SidebarRows)
+        return None
+
     def _highlight_section(self, index: int | None) -> None:
+        for rows in self.query(SidebarRows):
+            rows.refresh()
         for position, section in enumerate(SECTIONS):
             self.query_one(f"#{section}").set_class(position == index, "active-section")
 
@@ -363,6 +384,9 @@ class Browser(Screen[None]):
             if self._opened_library_playlist() is not None:
                 self.search.show_library_removal_shortcut()
             detail_id, playlist = opened
+            self.library.playlist_rows.set_active(
+                self.library.playlist_index(playlist.uri)
+            )
             if (
                 self.app.playlist_client is not None
                 and self._owner_detail_id != detail_id
@@ -371,6 +395,8 @@ class Browser(Screen[None]):
             ):
                 self._owner_detail_id = detail_id
                 self._load_owner_name(detail_id, playlist.owner_id)
+        elif self._mode == "search":
+            self._mark_open_item()
         if self._section_of(self.focused) == 3:
             self._highlight_focus()
 

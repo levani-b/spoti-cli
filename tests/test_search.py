@@ -75,7 +75,7 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
             assert results.option_count == 10
             assert (
                 str(results.get_option_at_index(0).prompt)
-                == "> Night Relay 0 · Artist 0"
+                == "  Night Relay 0 · Artist 0"
             )
             await pilot.press("shift+tab")
             assert app.screen.focused is results
@@ -87,7 +87,7 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
             )
             assert (
                 str(results.get_option_at_index(8).prompt)
-                == "> Night Relay 8 · Artist 8"
+                == "  Night Relay 8 · Artist 8"
             )
             assert results.scroll_y > 0
             assert mini.region.bottom <= app.screen.size.height
@@ -140,7 +140,7 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
         await pilot.press("enter")
         await app.workers.wait_for_complete()
         assert results.option_count == 1
-        assert str(results.get_option_at_index(0).prompt) == "> New result · New artist"
+        assert str(results.get_option_at_index(0).prompt) == "  New result · New artist"
         for value, message in (
             ("empty", "No tracks found."),
             ("error", "Search is temporarily unavailable."),
@@ -206,9 +206,9 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
             await app.workers.wait_for_complete()
 
             for key, category, row, metadata in (
-                ("2", "artist", "> Relay", "Genres: rock"),
-                ("3", "album", "> Relay Live · Relay", "Year: 2025"),
-                ("4", "playlist", "> Relay Mix · Listener", "Owner: Listener"),
+                ("2", "artist", "  Relay", "Genres: rock"),
+                ("3", "album", "  Relay Live · Relay", "Year: 2025"),
+                ("4", "playlist", "  Relay Mix · Listener", "Owner: Listener"),
             ):
                 screen.query_one("#browser-sections", OptionList).focus()
                 await pilot.press(key)
@@ -227,7 +227,7 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
                 assert query.value == "relay"
 
             await pilot.press("down")
-            assert str(results.get_option_at_index(1).prompt) == "> Relay Archive"
+            assert str(results.get_option_at_index(1).prompt) == "  Relay Archive"
             await pilot.press("enter")
             assert "No additional metadata available." in str(detail.render())
             await pilot.press("escape", "1")
@@ -283,4 +283,4 @@ async def test_tab_change_ignores_old_category_results() -> None:
         await app.workers.wait_for_complete()
         results = app.screen.query_one("#search-results", OptionList)
         assert results.option_count == 1
-        assert str(results.get_option_at_index(0).prompt) == "> Current artist"
+        assert str(results.get_option_at_index(0).prompt) == "  Current artist"

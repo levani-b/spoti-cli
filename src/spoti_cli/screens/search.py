@@ -62,7 +62,6 @@ class Search(Vertical):
         self.external_detail = False
         self.category = SearchCategory.TRACK
         self._results: list[SearchResult] = []
-        self._marked_results: dict[str | None, int] = {}
         self._search_id = 0
         self.last_query = ""
         self._playing = False
@@ -112,7 +111,7 @@ class Search(Vertical):
                 yield TrackList()
                 yield Static(id="release-groups")
                 yield Static(id="release-status", markup=False)
-                yield OptionList(id="artist-releases")
+                yield PlayingRows(id="artist-releases")
                 yield Static(
                     "[Esc] Back to Search", id="detail-shortcuts", markup=False
                 )
@@ -187,7 +186,6 @@ class Search(Vertical):
         self.last_query = query.strip()
         self._search_id += 1
         self._results = []
-        self._marked_results.pop("search-results", None)
         self.query_one("#search-results", OptionList).clear_options()
         self.post_message(self.ContentChanged())
         self._search(self.last_query, self.category, self._search_id)
@@ -241,23 +239,6 @@ class Search(Vertical):
     def _result_prompt(result: SearchResult) -> Text:
         suffix = f" · {result.byline}" if result.byline else ""
         return Text(f"  {result.name}{suffix}")
-
-    def on_option_list_option_highlighted(
-        self, event: OptionList.OptionHighlighted
-    ) -> None:
-        results = event.option_list
-        if isinstance(results, TrackList):
-            return
-        highlighted = results.highlighted
-        previous = self._marked_results.get(results.id)
-        if highlighted is None or highlighted == previous:
-            return
-        if previous is not None:
-            prompt = str(results.get_option_at_index(previous).prompt)
-            results.replace_option_prompt_at_index(previous, Text(f"  {prompt[2:]}"))
-        prompt = str(results.get_option_at_index(highlighted).prompt)
-        results.replace_option_prompt_at_index(highlighted, Text(f"> {prompt[2:]}"))
-        self._marked_results[results.id] = highlighted
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if event.option_list.id == "artist-releases":
@@ -397,7 +378,6 @@ class Search(Vertical):
         self._release_uris.clear()
         self._release_offset = 0
         self._loading_releases = False
-        self._marked_results.pop("artist-releases", None)
         self.query_one("#artist-releases", OptionList).clear_options()
         self.post_message(self.ContentChanged())
         self.query_one("#release-groups", Static).update(

@@ -100,11 +100,11 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             status = screen.query_one("#release-status", Static)
             metadata = screen.query_one("#detail-metadata", Static)
             assert "Genres: rock" in str(metadata.render())
-            assert str(releases.get_option_at_index(0).prompt) == "> First Album · 1990"
+            assert str(releases.get_option_at_index(0).prompt) == "  First Album · 1990"
 
             await pilot.press("s")
             await app.workers.wait_for_complete()
-            assert str(releases.get_option_at_index(0).prompt) == "> A Single"
+            assert str(releases.get_option_at_index(0).prompt) == "  A Single"
             await pilot.press("a")
             await app.workers.wait_for_complete()
             await pilot.press("m")
@@ -117,7 +117,7 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             releases.focus()
             await pilot.press("down")
             assert (
-                str(releases.get_option_at_index(1).prompt) == "> Second Album · 1992"
+                str(releases.get_option_at_index(1).prompt) == "  Second Album · 1992"
             )
             await pilot.press("enter")
             await app.workers.wait_for_complete()
