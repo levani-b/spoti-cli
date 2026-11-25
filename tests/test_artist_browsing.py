@@ -94,7 +94,7 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             query.value = "artist"
             await pilot.press("enter")
             await app.workers.wait_for_complete()
-            await pilot.press("f6", "down", "enter")
+            await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
             releases = screen.query_one("#artist-releases", OptionList)
             status = screen.query_one("#release-status", Static)

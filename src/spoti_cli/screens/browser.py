@@ -161,7 +161,7 @@ class Browser(Screen[None]):
 
     def on_screen_suspend(self) -> None:
         self._pending_library_focus = None
-        self.search.pending_track_focus = False
+        self.search.pending_detail_focus = False
         self._highlight_section(None)
         if isinstance(self.focused, PlayingRows):
             self.focused.refresh()
@@ -223,11 +223,14 @@ class Browser(Screen[None]):
         if not event.value.strip():
             self.notify("Enter a search term", timeout=2)
             return
-        detail_open = self.search.has_class("show-detail") or self._mode != "search"
         self._show_search_results()
-        if pending or detail_open or self.search.last_query != event.value.strip():
+        if pending or self.search.last_query != event.value.strip():
             self._submit(event.value)
-        self._focus_section(3)
+        if self.search.results_loading:
+            rows = self.search.query_one("#search-results", OptionList)
+            self.set_focus(rows, scroll_visible=False)
+        else:
+            self._focus_section(3)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if event.option_list.id == "browser-sections":
@@ -245,7 +248,7 @@ class Browser(Screen[None]):
         self.library.display = False
         self.search.display = True
         self.search.open_detail(event.category, event.result)
-        if not self.search.pending_track_focus and not self._focus_section(3):
+        if not self.search.pending_detail_focus and not self._focus_section(3):
             self._focus_section(2 if event.category is SearchCategory.PLAYLIST else 1)
         self._mark_open_item(
             event.category,
@@ -295,17 +298,12 @@ class Browser(Screen[None]):
         self._show_library(self.library.category)
 
     def action_category(self, index: int) -> None:
-        if self._mode == "search":
+        if self._can_switch_search_category():
             self._cancel_query()
             self.search.action_category(CATEGORIES[index].value)
-        elif self._mode == "library" and index == 3:
-            self._show_library(SearchCategory.RECENT)
-        elif self._mode == "library":
-            self._show_library(
-                (SearchCategory.TRACK, SearchCategory.ALBUM, SearchCategory.PLAYLIST)[
-                    index
-                ]
-            )
+
+    def _can_switch_search_category(self) -> bool:
+        return self._mode == "search" and not isinstance(self.focused, Input)
 
     def action_more(self) -> None:
         if (
@@ -380,15 +378,27 @@ class Browser(Screen[None]):
             else None
         )
         waiting_on_header = (
-            self.search.pending_track_focus
+            self.search.pending_detail_focus
             and self.focused is self.query_one("#detail-info")
         )
         if not waiting_on_header:
-            self.search.pending_track_focus = False
-        if index == 3 and self._content_target() is None and not waiting_on_header:
-            self._focus_section(
-                1 if self.search.has_class("show-detail") or self.library.display else 0
-            )
+            self.search.pending_detail_focus = False
+        browsing_results = (
+            self._mode == "search"
+            and bool(self.search.last_query)
+            and self.focused is self.search.query_one("#search-results")
+            and not self.search.has_class("show-detail")
+        )
+        if (
+            index == 3
+            and self._content_target() is None
+            and not (waiting_on_header or browsing_results)
+        ):
+            if self._mode == "detail" and self._detail_from is SearchCategory.PLAYLIST:
+                section = 2
+            else:
+                section = 0 if self._mode == "search" else 1
+            self._focus_section(section)
             return
         self._highlight_section(index)
 
@@ -436,7 +446,9 @@ class Browser(Screen[None]):
             return None
         if any(not option.disabled for option in rows.options):
             return rows
-        if self._detail_header_available():
+        if self._detail_header_available() or (
+            self._mode == "search" and self.search.has_class("show-detail")
+        ):
             return self.query_one("#detail-info")
         return None
 
@@ -569,7 +581,7 @@ class Browser(Screen[None]):
         if action in ("connect", "focus_search"):
             return not isinstance(self.focused, Input)
         if action == "category":
-            return not isinstance(self.focused, Input)
+            return self._can_switch_search_category()
         if action in ("toggle_playback", "send_playback"):
             if isinstance(self.focused, Input):
                 return False

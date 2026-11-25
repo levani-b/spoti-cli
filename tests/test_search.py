@@ -3,16 +3,24 @@ import json
 from time import time
 
 import httpx
+import pytest
 from textual.widgets import Input, OptionList, Static, Tabs
 
 from spoti_cli.app import SpotiApp
-from spoti_cli.playback import LivePlayback
+from spoti_cli.playback import ContextPlayback, LivePlayback, PlaybackCommand
 from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.now_playing import NowPlaying
 from spoti_cli.spotify.auth import SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import SpotifyClient
 from spoti_cli.spotify.errors import SpotifyError
-from spoti_cli.spotify.search import SearchCategory, SearchResult
+from spoti_cli.spotify.search import (
+    ContextTrack,
+    LibraryPage,
+    ReleasePage,
+    SearchCategory,
+    SearchResult,
+    TrackPage,
+)
 
 
 def track_item(title: str, artist: str, identifier: str) -> dict:
@@ -77,7 +85,6 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
                 str(results.get_option_at_index(0).prompt)
                 == "  Night Relay 0 · Artist 0"
             )
-            await pilot.press("shift+tab")
             assert app.screen.focused is results
             await pilot.press(*(["down"] * 9), "up")
             assert results.highlighted == 8
@@ -279,8 +286,396 @@ async def test_tab_change_ignores_old_category_results() -> None:
         app.screen.query_one(Input).value = "relay"
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=1)
-        await pilot.press("tab", "2")
+        await pilot.press("2")
         await app.workers.wait_for_complete()
         results = app.screen.query_one("#search-results", OptionList)
         assert results.option_count == 1
         assert str(results.get_option_at_index(0).prompt) == "  Current artist"
+
+
+@pytest.mark.parametrize(
+    ("key", "category", "nested", "move_during_load"),
+    [
+        ("2", SearchCategory.ARTIST, False, False),
+        ("2", SearchCategory.ARTIST, True, False),
+        ("2", SearchCategory.ARTIST, False, True),
+        ("3", SearchCategory.ALBUM, False, False),
+        ("4", SearchCategory.PLAYLIST, False, False),
+    ],
+)
+async def test_search_details_restore_origin_selection_and_scroll(
+    key, category, nested, move_during_load
+):
+
+    requests = []
+    library_requests = []
+    started = asyncio.Event()
+    release = asyncio.Event()
+    release_calls = []
+    playback_calls = []
+    albums = [
+        SearchResult(f"Release {index}", uri=f"spotify:album:release{index}")
+        for index in range(26)
+    ]
+
+    async def search(query, kind):
+        requests.append((query, kind))
+        return [
+            SearchResult(f"Result {index}", uri=f"spotify:{kind}:id{index}")
+            for index in range(26)
+        ]
+
+    async def saved(kind, offset):
+        library_requests.append(kind)
+        return LibraryPage([], None)
+
+    async def releases(uri, group, offset):
+        release_calls.append(uri)
+        started.set()
+        if move_during_load:
+            await release.wait()
+        return ReleasePage(albums, None)
+
+    async def tracks(uri, offset):
+        return TrackPage(
+            [ContextTrack(0, SearchResult("A Song", uri="spotify:track:song"))], None
+        )
+
+    async def send(command, target):
+        playback_calls.append((command, target))
+
+    app = SpotiApp(LivePlayback(send=send), search, tracks, releases, saved_items=saved)
+    async with app.run_test(size=(90, 22)) as pilot:
+        await pilot.press("ctrl+g")
+        browser = app.screen
+        field = browser.query_one("#search-query", Input)
+        field.value = "example"
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        await pilot.press(key)
+        await app.workers.wait_for_complete()
+        await pilot.press("end", "up")
+        await pilot.pause()
+        results = browser.query_one("#search-results", OptionList)
+        assert browser.focused is results
+        selected = results.highlighted
+        scroll = results.scroll_offset
+        assert selected == 24 and scroll.y > 0
+
+        await pilot.press("enter")
+        if category is SearchCategory.ARTIST and move_during_load:
+            await asyncio.wait_for(started.wait(), 2)
+            await pilot.press("tab")
+            assert browser.focused is field
+            release.set()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert browser.search.has_class("show-detail")
+        assert not browser.library.display
+        assert browser.query_one("#browser-sections").active_index is None
+
+        assert browser.query_one(Tabs).active == category.value
+        assert field.value == "example"
+
+        if category is SearchCategory.ARTIST:
+            artist_rows = browser.query_one("#artist-releases", OptionList)
+            if move_during_load:
+                assert browser.focused is field
+                await pilot.press("shift+tab")
+            assert browser.focused is artist_rows
+            if nested:
+                await pilot.press("end", "up")
+                await pilot.pause()
+                artist_scroll = artist_rows.scroll_offset
+                assert artist_scroll.y > 0
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                album_uri = "spotify:album:release24"
+                assert browser.search.opened_album().uri == album_uri
+                track_rows = browser.query_one("#detail-tracks", OptionList)
+                assert browser.focused is track_rows
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                assert browser.search.opened_album().uri == album_uri
+                assert browser.focused is track_rows and track_rows.highlighted == 0
+                assert browser.query_one(Tabs).active == "artist"
+                assert playback_calls == [
+                    (
+                        PlaybackCommand.PLAY,
+                        ContextPlayback(album_uri, 0, "spotify:track:song"),
+                    )
+                ]
+                await pilot.press("escape")
+                assert browser.focused is artist_rows
+                assert artist_rows.highlighted == 24
+                assert artist_rows.scroll_offset == artist_scroll
+        else:
+            assert browser.focused is browser.query_one("#detail-tracks")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert browser.focused is results
+        assert results.highlighted == selected
+        assert results.scroll_offset == scroll
+        assert field.value == "example"
+        assert browser.search.category is category
+        assert browser.query_one(Tabs).active == category.value
+        assert not browser.library.display
+        assert browser.query_one("#browser-content").has_class("active-section")
+        if category is SearchCategory.ALBUM:
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            await pilot.press("slash", "enter")
+            assert browser.focused is results
+            assert results.highlighted == selected
+            assert results.scroll_offset == scroll
+        if nested:
+            await pilot.press("3")
+            await app.workers.wait_for_complete()
+            assert browser.focused is results
+            assert browser.query_one(Tabs).active == "album"
+            await pilot.press("4", "down")
+            await app.workers.wait_for_complete()
+            assert browser.focused is results
+            playlist_row = results.highlighted
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert browser.search.opened_playlist() is not None
+            await pilot.press("escape")
+            assert browser.focused is results and results.highlighted == playlist_row
+            assert field.value == "example"
+            assert browser.query_one(Tabs).active == "playlist"
+    expected = [("example", SearchCategory.TRACK), ("example", category)]
+    if nested:
+        expected.extend(
+            [("example", SearchCategory.ALBUM), ("example", SearchCategory.PLAYLIST)]
+        )
+    assert requests == expected
+    assert library_requests == [SearchCategory.PLAYLIST]
+    assert release_calls == (
+        ["spotify:artist:id24"] if category is SearchCategory.ARTIST else []
+    )
+
+
+async def test_category_keys_keep_submitted_search_results_focused():
+    artist_started = asyncio.Event()
+    release_artists = asyncio.Event()
+    requests = []
+    sidebar_requests = []
+
+    async def search(query, category):
+        requests.append((query, category))
+        if category is SearchCategory.ARTIST:
+            artist_started.set()
+            await release_artists.wait()
+        return [
+            SearchResult(
+                f"{category.title()} {index}", uri=f"spotify:{category}:id{index}"
+            )
+            for index in range(2)
+        ]
+
+    async def saved(category, offset):
+        sidebar_requests.append(category)
+        return LibraryPage([], None)
+
+    app = SpotiApp(LivePlayback(), search, saved_items=saved)
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+g", *"radiohead", "enter", "2")
+        await asyncio.wait_for(artist_started.wait(), 2)
+        browser = app.screen
+        field = browser.query_one("#search-query", Input)
+        rows = browser.query_one("#search-results", OptionList)
+        tabs = browser.query_one(Tabs)
+        assert tabs.active == "artist"
+        assert browser.focused is rows
+        assert rows.option_count == 0
+        assert browser.query_one("#browser-content").has_class("active-section")
+        release_artists.set()
+        await app.workers.wait_for_complete()
+        for key, category in (
+            (None, SearchCategory.ARTIST),
+            ("1", SearchCategory.TRACK),
+            ("3", SearchCategory.ALBUM),
+            ("4", SearchCategory.PLAYLIST),
+        ):
+            if key:
+                await pilot.press(key)
+                await app.workers.wait_for_complete()
+            assert tabs.active == category.value
+            assert browser.focused is rows and field.value == "radiohead"
+            assert rows.highlighted == 0
+            await pilot.press("down")
+            assert rows.highlighted == 1
+            assert not browser.library.display
+            assert browser.library.playlist_rows.active_index is None
+
+        before = requests[:]
+        await pilot.press("4")
+        assert rows.highlighted == 1
+        assert requests == before
+        await pilot.press("slash", "1", "2", "3", "4")
+        assert browser.focused is field and field.value == "1234"
+        assert tabs.active == "playlist"
+    assert all(query == "radiohead" for query, _ in before)
+    assert sidebar_requests == [SearchCategory.PLAYLIST]
+
+
+async def test_empty_search_category_keeps_category_keys_available():
+    async def search(query, category):
+        if category is SearchCategory.ARTIST:
+            return []
+        return [SearchResult("Radiohead", uri=f"spotify:{category}:record")]
+
+    app = SpotiApp(LivePlayback(), search)
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+g", *"radiohead", "enter", "2")
+        await app.workers.wait_for_complete()
+        browser = app.screen
+        rows = browser.query_one("#search-results", OptionList)
+        assert browser.focused is rows and rows.option_count == 0
+        assert browser.query_one(Tabs).active == "artist"
+        await pilot.press("3")
+        await app.workers.wait_for_complete()
+        assert browser.focused is rows and rows.option_count == 1
+        assert browser.query_one(Tabs).active == "album"
+        await pilot.press("tab", "tab", "tab", "tab")
+        assert browser.focused is rows
+
+
+@pytest.mark.parametrize(
+    ("origin_key", "destination_key", "destination", "nested"),
+    [
+        ("2", "3", SearchCategory.ALBUM, True),
+        ("2", "4", SearchCategory.PLAYLIST, False),
+        ("4", "1", SearchCategory.TRACK, False),
+        ("2", "2", SearchCategory.ARTIST, False),
+    ],
+)
+async def test_category_keys_leave_search_details_for_requested_results(
+    origin_key, destination_key, destination, nested
+):
+    requests = []
+    played = []
+    release_album = SearchResult("OK Computer", uri="spotify:album:computer")
+
+    async def search(query, category):
+        requests.append((query, category))
+        return [
+            SearchResult(
+                f"{category.title()} {index}", uri=f"spotify:{category}:id{index}"
+            )
+            for index in range(26)
+        ]
+
+    async def releases(uri, group, offset):
+        return ReleasePage([release_album], None)
+
+    async def tracks(uri, offset):
+        return TrackPage(
+            [ContextTrack(0, SearchResult("Song", uri="spotify:track:song"))], None
+        )
+
+    async def send(command, target):
+        played.append((command, target))
+
+    app = SpotiApp(LivePlayback(send=send), search, tracks, releases)
+    async with app.run_test(size=(90, 22)) as pilot:
+        await pilot.press("ctrl+g", *"Radiohead", "enter", origin_key)
+        await app.workers.wait_for_complete()
+        browser = app.screen
+        rows = browser.query_one("#search-results", OptionList)
+        tabs = browser.query_one(Tabs)
+        original_category = browser.search.category
+        await pilot.press("end", "up")
+        await pilot.pause()
+        original_scroll = rows.scroll_offset
+        assert rows.highlighted == 24 and original_scroll.y > 0
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        if nested:
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            assert browser.search.opened_album() == release_album
+            assert browser.focused is browser.query_one("#detail-tracks")
+            assert played == [
+                (
+                    PlaybackCommand.PLAY,
+                    ContextPlayback(release_album.uri, 0, "spotify:track:song"),
+                )
+            ]
+        assert browser.search.has_class("show-detail")
+
+        await pilot.press(destination_key)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert tabs.active == destination.value
+        assert browser.focused is rows and not browser.search.has_class("show-detail")
+        assert browser.query_one("#search-query", Input).value == "Radiohead"
+        assert not browser.library.display
+        assert browser.query_one("#browser-content").has_class("active-section")
+
+        if original_category is destination:
+            assert rows.highlighted == 24 and rows.scroll_offset == original_scroll
+            assert requests.count(("Radiohead", destination)) == 1
+        else:
+            await pilot.press("down")
+            assert rows.highlighted == 1
+            await pilot.press(origin_key)
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert browser.focused is rows and rows.highlighted == 24
+            assert rows.scroll_offset == original_scroll
+            await pilot.press(destination_key)
+            await app.workers.wait_for_complete()
+            assert rows.highlighted == 1
+
+        await pilot.press("escape")
+        assert isinstance(app.screen, NowPlaying)
+        await pilot.press("ctrl+g")
+        assert app.screen is browser and browser.focused is rows
+        assert tabs.active == destination.value
+    assert all(query == "Radiohead" for query, _ in requests)
+
+
+@pytest.mark.parametrize("source", [SearchCategory.ALBUM, SearchCategory.PLAYLIST])
+async def test_category_keys_leave_library_and_my_playlist_details_alone(source):
+    requests = []
+
+    async def search(query, category):
+        requests.append((query, category))
+        return [SearchResult("Search result", uri="spotify:track:search")]
+
+    async def saved(category, offset):
+        if category is source:
+            return LibraryPage(
+                [SearchResult("Saved item", uri=f"spotify:{category}:item")], None
+            )
+        return LibraryPage([], None)
+
+    async def tracks(uri, offset):
+        return TrackPage(
+            [ContextTrack(0, SearchResult("Track", uri="spotify:track:track"))], None
+        )
+
+    app = SpotiApp(LivePlayback(), search, tracks, saved_items=saved)
+    async with app.run_test() as pilot:
+        await pilot.press("ctrl+g", *"query", "enter")
+        await app.workers.wait_for_complete()
+        await pilot.press("tab", "tab")
+        if source is SearchCategory.ALBUM:
+            await pilot.press("down", "enter")
+            await app.workers.wait_for_complete()
+        else:
+            await pilot.press("tab")
+        await pilot.press("enter")
+        await app.workers.wait_for_complete()
+        browser = app.screen
+        rows = browser.query_one("#detail-tracks", OptionList)
+        assert browser.focused is rows
+        await pilot.press("1", "2", "3", "4")
+        assert browser.focused is rows and rows.highlighted == 0
+        assert browser.search.has_class("show-detail")
+        assert browser.query_one(Tabs).active == "track"
+    assert requests == [("query", SearchCategory.TRACK)]

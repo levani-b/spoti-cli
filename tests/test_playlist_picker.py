@@ -94,9 +94,9 @@ async def select_source(app, pilot, source):
         await pilot.press("enter")
         await app.workers.wait_for_complete()
         if source == "album":
-            await pilot.press("tab", "3")
+            await pilot.press("3")
             await app.workers.wait_for_complete()
-            await pilot.press("f6", "enter")
+            await pilot.press("enter")
     elif source == "playlist":
         screen.query_one("#list-playlist", OptionList).focus()
         await pilot.press("enter")
@@ -108,8 +108,6 @@ async def select_source(app, pilot, source):
     if source in ("album", "playlist"):
         screen.query_one("#detail-tracks", TrackList).focus()
         await pilot.pause()
-    elif source == "search":
-        await pilot.press("f6")
     return screen
 
 
@@ -1010,7 +1008,6 @@ async def test_context_menu_matches_selection_and_restores_focus(make_client, so
                 field.value = "query"
                 await pilot.press("enter")
                 await app.workers.wait_for_complete()
-                await pilot.press("shift+tab")
             rows = browser.focused
             assert isinstance(rows, OptionList)
             await pilot.press("x")

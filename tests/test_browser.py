@@ -177,6 +177,7 @@ async def test_browser_live_search_loading_empty_error_and_back() -> None:
         await app.workers.wait_for_complete()
         assert "Search is currently unavailable" in str(status.render())
 
+        await pilot.press("slash")
         query.value = "artist"
         await pilot.press("tab", "2")
         await app.workers.wait_for_complete()
@@ -266,7 +267,7 @@ async def test_browser_cycles_sections_and_preserves_focus_during_search() -> No
         assert commands == []
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), 2)
-        assert browser.focused is query
+        assert browser.focused is results
         await pilot.press("shift+tab")
         assert browser.focused is playlists
         assert_active_section(browser, "playlists")
@@ -311,7 +312,6 @@ async def test_empty_search_notifies_and_leaves_open_content_alone() -> None:
         await app.workers.wait_for_complete()
         rows = browser.query_one("#search-results", OptionList)
         assert rows.option_count == 1
-        await pilot.press("shift+tab")
         assert browser.focused is rows
         await pilot.press("slash")
         field.value = "   "
@@ -324,7 +324,7 @@ async def test_empty_search_notifies_and_leaves_open_content_alone() -> None:
         assert requests == ["kept"]
 
 
-async def test_focus_returns_to_search_when_results_are_cleared() -> None:
+async def test_category_reload_holds_focus_until_user_moves() -> None:
     started = asyncio.Event()
     release = asyncio.Event()
 
@@ -343,13 +343,12 @@ async def test_focus_returns_to_search_when_results_are_cleared() -> None:
         field.value = "term"
         await pilot.press("enter")
         await app.workers.wait_for_complete()
-        await pilot.press("shift+tab")
         assert_active_section(browser, "content")
         await pilot.press("2")
         await asyncio.wait_for(started.wait(), 2)
         await pilot.pause()
-        assert browser.focused is field
-        assert_active_section(browser, "search")
+        assert browser.focused is browser.query_one("#search-results")
+        assert_active_section(browser, "content")
         await pilot.press("shift+tab")
         assert_active_section(browser, "playlists")
         release.set()
@@ -506,7 +505,6 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         await pilot.press("enter")
         await app.workers.wait_for_complete()
         assert library.active_index is None and sidebar.active_index is None
-        await pilot.press("shift+tab")
         assert visible_selection_markers(browser) == [
             ("search-results", "> First song")
         ]
@@ -565,4 +563,6 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         await pilot.press("enter")
         await app.workers.wait_for_complete()
         assert library.active_index is None and sidebar.active_index is None
-        assert visible_selection_markers(browser) == []
+        assert visible_selection_markers(browser) == [
+            ("search-results", "> First song")
+        ]

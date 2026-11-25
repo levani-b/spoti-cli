@@ -131,13 +131,16 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
                 library.query_one("#mini-player", Static).render()
             )
             await pilot.press("2")
+            assert library.focused is rows
+            assert library.library.category is SearchCategory.TRACK
+            await pilot.press("tab", "tab", "down", "enter")
             await app.workers.wait_for_complete()
             albums = library.query_one("#list-album", OptionList)
             assert (
                 str(albums.get_option_at_index(0).prompt)
                 == "  Example Album · Artist · 2024"
             )
-            await pilot.press("1", "2", "enter")
+            await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert app.screen is library
             assert library.search.has_class("show-detail")
@@ -147,7 +150,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             await pilot.press("escape")
             assert app.screen is library
             assert albums.highlighted == 0
-            await pilot.press("1")
+            await pilot.press("tab", "tab", "up", "enter")
             assert rows.highlighted == 2
             await pilot.press("escape")
             assert isinstance(app.screen, NowPlaying)
@@ -222,7 +225,7 @@ async def test_library_permission_error_refresh_and_empty_states(
             await pilot.press("m")
             await app.workers.wait_for_complete()
             assert "denied library access" in str(status.render())
-            await pilot.press("2")
+            await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
             assert "No saved albums" in str(
                 app.screen.query_one("#status-album", Static).render()

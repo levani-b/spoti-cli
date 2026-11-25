@@ -2,13 +2,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 from rich.text import Text
-from textual import work
+from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, OptionList, Static, Tab, Tabs
 from textual.widgets.option_list import Option
+from textual.worker import Worker
 
 from ..playback import ContextPlayback, LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
@@ -63,14 +64,16 @@ class Search(Vertical):
         self.external_detail = False
         self.category = SearchCategory.TRACK
         self._results: list[SearchResult] = []
+        self._result_positions: dict[SearchCategory, tuple[SearchResult, float]] = {}
         self._search_id = 0
+        self._search_worker: Worker[None] | None = None
         self.last_query = ""
         self._playing = False
         self._detail_id = 0
         self._context_uri: str | None = None
         self._next_offset: int | None = None
         self._loading_tracks = False
-        self.pending_track_focus = False
+        self.pending_detail_focus = False
         self._track_page_failed = False
         self._detail_result: SearchResult | None = None
         self._detail_category: SearchCategory | None = None
@@ -127,40 +130,73 @@ class Search(Vertical):
         return True
 
     def action_category(self, category: str) -> None:
-        self.query_one(Tabs).active = category
+        self._switch_category(SearchCategory(category))
 
     def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
-        if event.tab.id is None:
+        if (
+            event.tab.id is not None
+            and event.tab.id == self.query_one(Tabs).active
+            and event.tab.id != self.category.value
+        ):
+            self._switch_category(SearchCategory(event.tab.id))
+
+    def _switch_category(self, category: SearchCategory) -> None:
+        tabs = self.query_one(Tabs)
+        if not self.display or self.external_detail:
+            tabs.active = self.category.value
             return
-        category = SearchCategory(event.tab.id)
+        rows = self.query_one("#search-results", OptionList)
+        nested = self.has_class("show-detail")
+        focused = self.screen.focused
+        focus_results = focused is not None and self in focused.ancestors
         if category is self.category:
+            if nested:
+                self.clear_detail()
+                self.post_message(self.ContentChanged())
+                if focus_results:
+                    self._restore_parent_focus(rows)
             return
+        if rows.highlighted is not None:
+            self._result_positions[self.category] = (
+                self._results[rows.highlighted],
+                rows.scroll_y,
+            )
         self.category = category
-        self._close_detail()
+        tabs.active = category.value
         field = self.screen.query_one("#search-query", Input)
         field.placeholder = f"{category.title()} name"
         self.submit(field.value)
+        if focus_results:
+            self.screen.set_focus(rows, scroll_visible=False)
 
     def back(self) -> bool:
         if self.has_class("browse-tracks") and self._artist is not None:
             self._detail_id += 1
-            self.pending_track_focus = False
+            self.pending_detail_focus = False
             self._loading_tracks = False
             self.workers.cancel_group(self, "context-tracks")
             self.remove_class("browse-tracks")
             self._show_artist(self._artist)
-            self.focus_target().focus()
+            self._restore_parent_focus(self.focus_target())
         elif self.has_class("show-detail") and not self.external_detail:
             self._close_detail()
-            self.query_one("#search-results", OptionList).focus()
+            self._restore_parent_focus(self.query_one("#search-results", OptionList))
         else:
             return False
         return True
 
+    def _restore_parent_focus(self, rows: OptionList) -> None:
+        target = rows
+        if not rows.option_count:
+            target = self.query_one(
+                "#detail-info" if self.has_class("show-detail") else "#search-query"
+            )
+        self.screen.set_focus(target, scroll_visible=False)
+
     def _close_detail(self) -> None:
         self.remove_class("show-detail", "browse-tracks", "browse-artist")
         self._detail_id += 1
-        self.pending_track_focus = False
+        self.pending_detail_focus = False
         self._loading_tracks = False
         self._loading_releases = False
         self._artist = None
@@ -178,18 +214,33 @@ class Search(Vertical):
         self.remove_class("detail-only")
         self._close_detail()
 
+    @property
+    def results_loading(self) -> bool:
+        return self._search_worker is not None and not self._search_worker.is_finished
+
+    @on(Worker.StateChanged)
+    def _on_search_worker_state(self, event: Worker.StateChanged) -> None:
+        if event.worker is self._search_worker and event.worker.is_finished:
+            self.post_message(self.ContentChanged())
+
     def invalidate(self) -> None:
         self._search_id += 1
+        self._search_worker = None
         self.workers.cancel_group(self, "search")
 
     def submit(self, query: str) -> None:
         self.clear_detail()
-        self.last_query = query.strip()
+        query = query.strip()
+        if query != self.last_query:
+            self._result_positions.clear()
+        self.last_query = query
         self._search_id += 1
         self._results = []
         self.query_one("#search-results", OptionList).clear_options()
+        self._search_worker = self._search(
+            self.last_query, self.category, self._search_id
+        )
         self.post_message(self.ContentChanged())
-        self._search(self.last_query, self.category, self._search_id)
 
     @work(exclusive=True, group="search")
     async def _search(
@@ -233,6 +284,31 @@ class Search(Vertical):
         if matches:
             status.update("")
             results.highlighted = 0
+            if position := self._result_positions.get(category):
+                previous, scroll = position
+                selected = next(
+                    (
+                        index
+                        for index, item in enumerate(matches)
+                        if (
+                            item.uri == previous.uri
+                            if previous.uri
+                            else item == previous
+                        )
+                    ),
+                    None,
+                )
+                if selected is not None:
+                    results.highlighted = selected
+
+                    def restore_scroll() -> None:
+                        if (
+                            search_id == self._search_id
+                            and results.highlighted == selected
+                        ):
+                            results.scroll_to(y=scroll, animate=False, immediate=True)
+
+                    self.call_after_refresh(restore_scroll)
         else:
             status.update(f"No {category.label.lower()} found.")
 
@@ -311,6 +387,7 @@ class Search(Vertical):
         if category is SearchCategory.ARTIST:
             self._artist = result
             self._show_artist(result)
+            self._begin_detail_focus()
             self._reset_releases(ReleaseGroup.ALBUM)
             return
         self._detail_total = None
@@ -331,11 +408,11 @@ class Search(Vertical):
         if category is SearchCategory.PLAYLIST and result.uri:
             shortcuts += "\n[P] Play playlist  [d] Remove song (editable playlists)"
         self.query_one("#detail-shortcuts", Static).update(shortcuts)
+        self._begin_detail_focus()
         if self.context_tracks is None or result.uri is None:
             self.query_one("#detail-status", Static).update("Track list unavailable.")
+            self._finish_detail_focus()
         else:
-            self.pending_track_focus = True
-            self.screen.set_focus(self.query_one("#detail-info"), scroll_visible=False)
             self.action_more_tracks()
         self.post_message(self.ContentChanged())
 
@@ -409,7 +486,10 @@ class Search(Vertical):
         self._release_uris.clear()
         self._release_offset = 0
         self._loading_releases = False
-        self.query_one("#artist-releases", OptionList).clear_options()
+        rows = self.query_one("#artist-releases", OptionList)
+        if self.screen.focused is rows:
+            self._begin_detail_focus()
+        rows.clear_options()
         self.post_message(self.ContentChanged())
         self.query_one("#release-groups", Static).update(
             Text.assemble(
@@ -426,6 +506,7 @@ class Search(Vertical):
             self.query_one("#release-status", Static).update(
                 "Artist releases unavailable."
             )
+            self._finish_detail_focus()
         else:
             self._request_releases()
 
@@ -458,6 +539,7 @@ class Search(Vertical):
                     self.playback.needs_sign_in = True
                     message += " Return to Now Playing and press r to authorize."
                 status.update(message)
+                self._finish_detail_focus()
             return
         finally:
             if detail_id == self._detail_id:
@@ -482,6 +564,7 @@ class Search(Vertical):
             status.update("" if self._releases else f"No {group.label.lower()} found.")
         if self._releases and rows.highlighted is None:
             rows.highlighted = 0
+        self._finish_detail_focus(rows if self._releases else None)
 
     def action_more_tracks(self) -> None:
         if self.has_class("browse-artist"):
@@ -583,10 +666,14 @@ class Search(Vertical):
         self._next_offset = rows.tracks[-1].position + 1 if rows.tracks else 0
         self.action_more_tracks()
 
-    def _finish_track_focus(self, rows: TrackList | None = None) -> None:
-        if not self.pending_track_focus:
+    def _begin_detail_focus(self) -> None:
+        self.pending_detail_focus = True
+        self.screen.set_focus(self.query_one("#detail-info"), scroll_visible=False)
+
+    def _finish_detail_focus(self, rows: OptionList | None = None) -> None:
+        if not self.pending_detail_focus:
             return
-        self.pending_track_focus = False
+        self.pending_detail_focus = False
         if (
             rows is not None
             and self.screen.focused is self.query_one("#detail-info")
@@ -610,7 +697,7 @@ class Search(Vertical):
                     self.playback.needs_sign_in = True
                     message += " Return to Now Playing and press r to authorize."
                 status.update(f"{message} [m] Retry")
-                self._finish_track_focus()
+                self._finish_detail_focus()
             return
         finally:
             if detail_id == self._detail_id:
@@ -637,14 +724,14 @@ class Search(Vertical):
                 rows.highlighted = next(
                     index for index, track in enumerate(rows.tracks) if track.result.uri
                 )
-            self._finish_track_focus(rows)
+            self._finish_detail_focus(rows)
         if not page.tracks and page.next_offset is not None:
             self.action_more_tracks()
         elif (
             rows.highlighted is None
             or rows.get_option_at_index(rows.highlighted).disabled
         ):
-            self._finish_track_focus()
+            self._finish_detail_focus()
 
     def action_play_playlist(self) -> None:
         if self._context_uri and self._context_uri.startswith("spotify:playlist:"):

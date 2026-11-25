@@ -101,9 +101,9 @@ async def test_browse_page_and_play_exact_context_position(tmp_path, kind) -> No
             query.value = "original query"
             await pilot.press("enter")
             await app.workers.wait_for_complete()
-            await pilot.press("tab", "3" if kind == "album" else "4")
+            await pilot.press("3" if kind == "album" else "4")
             await app.workers.wait_for_complete()
-            await pilot.press("f6", "enter")
+            await pilot.press("enter")
             await app.workers.wait_for_complete()
             tracks = screen.query_one("#detail-tracks", OptionList)
             tracks.focus()

@@ -88,7 +88,7 @@ async def open_track_rows(app, pilot, source):
         await pilot.press("enter")
         await app.workers.wait_for_complete()
         if source == "album":
-            await pilot.press("tab", "3")
+            await pilot.press("3")
             await app.workers.wait_for_complete()
             browser.query_one("#search-results", OptionList).focus()
             await pilot.press("enter")
@@ -251,7 +251,6 @@ async def open_album_source(app, pilot, source):
         browser.query_one("#search-query", Input).value = "example"
         await pilot.press("enter")
         await app.workers.wait_for_complete()
-        await pilot.press("shift+tab")
         if source == "artist":
             await pilot.press("enter")
             await app.workers.wait_for_complete()
