@@ -149,10 +149,15 @@ class Library(Vertical):
         return category in self._loading
 
     def selected_album(self) -> SearchResult | None:
-        rows = self.rows(SearchCategory.ALBUM)
-        index = rows.highlighted
-        items = self._items[SearchCategory.ALBUM]
-        return items[index] if index is not None and index < len(items) else None
+        return self.item_at(
+            SearchCategory.ALBUM, self.rows(SearchCategory.ALBUM).highlighted
+        )
+
+    def item_at(
+        self, category: SearchCategory, index: int | None
+    ) -> SearchResult | None:
+        items = self._items[category]
+        return items[index] if index is not None and 0 <= index < len(items) else None
 
     def saved_item_changed(
         self, category: SearchCategory, uri: str, saved: bool
@@ -432,10 +437,8 @@ class Library(Vertical):
         self.select(self.category, event.option_index)
 
     def select(self, category: SearchCategory, index: int) -> None:
-        if index >= len(self._items[category]):
-            return
-        result = self._items[category][index]
-        if not result.uri:
+        result = self.item_at(category, index)
+        if result is None or not result.uri:
             return
         if category in (SearchCategory.ALBUM, SearchCategory.PLAYLIST):
             self.post_message(OpenLibraryDetail(category, result, index))

@@ -10,6 +10,7 @@ from textual.widgets import Input, OptionList, Static
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback
 from spoti_cli.screens.browser import Browser
+from spoti_cli.screens.context_menu import ContextMenu
 from spoti_cli.screens.create_playlist import CreatePlaylist
 from spoti_cli.screens.playlist_picker import PlaylistPicker
 from spoti_cli.screens.remove_track import RemovePlaylist, RemoveTrack
@@ -953,3 +954,160 @@ async def test_shift_d_targets_highlighted_sidebar_playlist_and_preserves_open_o
             assert sidebar.active_index == 0
             assert browser.search.opened_playlist() == detail
             assert tracks.option_count == 1 and tracks.highlighted == 0
+
+
+@pytest.mark.parametrize("source", ["track", "album", "playlist"])
+async def test_context_menu_matches_selection_and_restores_focus(make_client, source):
+    writes = []
+
+    async def search(query, category):
+        if category is SearchCategory.ALBUM:
+            return [SearchResult("The Album", uri="spotify:album:album")]
+        return [TRACK, SearchResult("Another Song", uri="spotify:track:another")]
+
+    async def saved(category, offset):
+        return LibraryPage(
+            [PLAYLIST] if category is SearchCategory.PLAYLIST else [], None
+        )
+
+    async def browse(uri, offset):
+        return TrackPage([ContextTrack(0, TRACK, 1000)], None, 1)
+
+    async def send(*args):
+        pytest.fail("Opening or cancelling a menu must not start playback")
+
+    def handler(request):
+        if request.method == "GET":
+            assert request.url.path == "/v1/me/library/contains"
+            assert request.url.params["uris"] == TRACK.uri
+            return httpx.Response(200, json=[False])
+        assert (request.method, request.url.path) == ("PUT", "/v1/me/library")
+        writes.append(request.url.params["uris"])
+        return httpx.Response(400)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        client = make_client(http)
+        app = SpotiApp(
+            LivePlayback(send=send),
+            search,
+            browse,
+            saved_items=saved,
+            playlist_client=client,
+            likes_client=client,
+        )
+        async with app.run_test(notifications=True) as pilot:
+            await pilot.press("ctrl+g")
+            await app.workers.wait_for_complete()
+            browser = app.screen
+            if source == "playlist":
+                await pilot.press("tab", "tab")
+            else:
+                if source == "album":
+                    await pilot.press("tab", "3", "slash")
+                field = browser.query_one("#search-query", Input)
+                await pilot.press("x")
+                assert browser.focused is field and field.value == "x"
+                field.value = "query"
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                await pilot.press("shift+tab")
+            rows = browser.focused
+            assert isinstance(rows, OptionList)
+            await pilot.press("x")
+            await app.workers.wait_for_complete()
+            menu = app.screen
+            assert isinstance(menu, ContextMenu)
+            assert (
+                menu.actions
+                == {
+                    "track": ("Play", "Add to playlist", "Like / Unlike"),
+                    "album": ("Open album", "Save / Unsave album"),
+                    "playlist": ("Open playlist", "Remove playlist from library"),
+                }[source]
+            )
+            assert menu.query_one("#context-menu-panel").styles.border_top == (
+                "double",
+                Color.parse(ACTIVE_GREEN),
+            )
+            await pilot.press("down")
+            assert menu.query_one(OptionList).highlighted == 1
+            await pilot.press("escape")
+            assert app.screen is browser and browser.focused is rows
+            assert rows.highlighted == 0 and writes == []
+
+            await pilot.press("x")
+            await app.workers.wait_for_complete()
+            if source == "track":
+                rows.highlighted = 1
+                await pilot.press("down", "down", "enter")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                assert writes == [TRACK.uri]
+                assert browser.focused is rows and rows.highlighted == 0
+                assert "(400)" in str(browser.query_one("Toast").render())
+            else:
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+                if source == "album":
+                    assert browser.search.opened_album().uri == "spotify:album:album"
+                else:
+                    assert browser.search.opened_playlist()[1].uri == PLAYLIST.uri
+                assert browser.focused is browser.query_one("#detail-tracks")
+
+
+@pytest.mark.parametrize("editable", [True, False])
+async def test_playlist_track_context_menu_checks_edit_access(make_client, editable):
+    def handler(request):
+        assert request.method == "GET"
+        if request.url.path == "/v1/me":
+            return httpx.Response(200, json={"id": "me"})
+        assert request.url.path == "/v1/playlists/owned"
+        return httpx.Response(
+            200,
+            json={
+                "owner": {"id": "me" if editable else "someone"},
+                "snapshot_id": "initial",
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = browser_app(make_client(http))
+        async with app.run_test() as pilot:
+            browser = await select_source(app, pilot, "playlist")
+            await pilot.press("x")
+            await app.workers.wait_for_complete()
+            menu = app.screen
+            assert isinstance(menu, ContextMenu)
+            assert menu.actions == (
+                ("Add to playlist", "Remove from playlist")
+                if editable
+                else ("Add to playlist",)
+            )
+            if editable:
+                await pilot.press("down", "enter")
+                assert isinstance(app.screen, RemoveTrack)
+            await pilot.press("escape")
+            assert app.screen is browser
+            assert browser.focused is browser.query_one("#detail-tracks")
+
+
+async def test_album_context_menu_hides_save_without_library_permissions(make_client):
+    async with httpx.AsyncClient() as http:
+        client = make_client(http, scopes=" ".join(PLAYLIST_EDIT_SCOPES))
+
+        async def saved(category, offset):
+            return LibraryPage(
+                [SearchResult("Album", uri="spotify:album:album")]
+                if category is SearchCategory.ALBUM
+                else [],
+                None,
+            )
+
+        app = SpotiApp(LivePlayback(), saved_items=saved, likes_client=client)
+        async with app.run_test() as pilot:
+            await pilot.press("ctrl+g", "tab", "down", "enter")
+            await app.workers.wait_for_complete()
+            await pilot.press("x")
+            await app.workers.wait_for_complete()
+            assert isinstance(app.screen, ContextMenu)
+            assert app.screen.actions == ("Open album",)

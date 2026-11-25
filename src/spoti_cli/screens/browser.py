@@ -1,4 +1,6 @@
 from asyncio import Lock
+from collections.abc import Callable
+from functools import partial
 from time import monotonic
 
 from textual import on, work
@@ -12,9 +14,19 @@ from textual.widget import Widget
 from textual.widgets import Input, OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
-from ..playback import LivePlayback, PlaybackCommand
+from ..playback import ContextPlayback, LivePlayback, PlaybackCommand
+from ..spotify.auth import (
+    COLLABORATIVE_SCOPE,
+    LIBRARY_MODIFY_SCOPE,
+    LIBRARY_SCOPE,
+    MODIFY_SCOPE,
+    PLAYLIST_EDIT_SCOPES,
+    PLAYLIST_PUBLIC_EDIT_SCOPE,
+    PLAYLIST_SCOPE,
+)
 from ..spotify.errors import LibraryWriteUncertain, SignInRequired, SpotifyError
-from ..spotify.search import SearchCategory, SearchResult
+from ..spotify.search import ContextTrack, SearchCategory, SearchResult
+from .context_menu import ContextMenu
 from .create_playlist import CreatePlaylist
 from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
 from .mini_player import MiniPlayer, format_time
@@ -40,6 +52,7 @@ class Browser(Screen[None]):
         Binding("L", "library", "Library"),
         Binding("r", "connect", "Connect/Retry"),
         Binding("m", "more", "More / Retry"),
+        Binding("x", "context_menu", "Item actions"),
         Binding("a", "add_to_playlist", "Add to playlist / Albums"),
         Binding("P", "play_playlist", "Play playlist"),
         Binding("c", "create_playlist", "Create playlist"),
@@ -124,7 +137,7 @@ class Browser(Screen[None]):
                 )
                 yield Static("— / —", id="browser-time")
             yield Static(
-                "[Ctrl+G] Player  [Tab] Focus  [F6] Pane  [f] Save  [a] Add  [m] More  [Esc] Back",
+                "[Ctrl+G] Player  [Tab] Focus  [F6] Pane  [x] Actions  [a] Add  [m] More  [Esc] Back",
                 id="browser-keys",
                 markup=False,
             )
@@ -236,7 +249,9 @@ class Browser(Screen[None]):
             self._focus_section(2 if event.category is SearchCategory.PLAYLIST else 1)
         self._mark_open_item(
             event.category,
-            event.index if event.category is SearchCategory.PLAYLIST else None,
+            self.library.playlist_index(event.result.uri)
+            if event.category is SearchCategory.PLAYLIST
+            else None,
         )
 
     def _show_library(self, category: SearchCategory) -> None:
@@ -500,6 +515,8 @@ class Browser(Screen[None]):
         self._focus_section(3)
 
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "context_menu":
+            return self._context_selection() is not None
         if action == "create_playlist":
             return (
                 self.focused is self.library.playlist_rows
@@ -570,6 +587,170 @@ class Browser(Screen[None]):
             return option.uri
         return None
 
+    def _context_selection(
+        self,
+    ) -> tuple[OptionList, SearchCategory, SearchResult] | None:
+        rows = self.focused
+        if not isinstance(rows, OptionList) or rows.highlighted is None:
+            return None
+        index = rows.highlighted
+        if rows.get_option_at_index(index).disabled:
+            return None
+        if rows is self.library.playlist_rows:
+            category, result = (
+                SearchCategory.PLAYLIST,
+                self.library.highlighted_playlist(),
+            )
+        elif isinstance(rows, TrackList):
+            category, result = SearchCategory.TRACK, rows.tracks[index].result
+        elif self.library.display and rows.id == "list-album":
+            category, result = SearchCategory.ALBUM, self.library.selected_album()
+        else:
+            selection = self.search.catalog_selection(rows)
+            if selection is None:
+                return None
+            category, result = selection
+        if result is not None and category in (
+            SearchCategory.TRACK,
+            SearchCategory.ALBUM,
+            SearchCategory.PLAYLIST,
+        ):
+            return rows, category, result
+        return None
+
+    def action_context_menu(self) -> None:
+        selection = self._context_selection()
+        if selection is None:
+            return
+        self._cancel_query()
+        self._prepare_context_menu(*selection)
+
+    @work(exclusive=True, group="context-menu")
+    async def _prepare_context_menu(
+        self, rows: OptionList, category: SearchCategory, item: SearchResult
+    ) -> None:
+        # Capture identity and any playback/removal context before a permission check awaits.
+        index = rows.highlighted
+        if index is None or self._context_selection() != (rows, category, item):
+            return
+        option = rows.get_option_at_index(index)
+        uri = item.uri
+        actions: dict[str, Callable[[], None]] = {}
+        playlist_client = self.app.playlist_client
+        likes_client = self.app.likes_client
+
+        if category is SearchCategory.TRACK and uri:
+            playback_client = likes_client or playlist_client
+            if self.playback.send is not None and (
+                playback_client is None or playback_client.auth.has_scopes(MODIFY_SCOPE)
+            ):
+                target = (
+                    self.search.track_context(rows.tracks[index])
+                    if isinstance(rows, TrackList) and rows.id == "detail-tracks"
+                    else uri
+                )
+                if target is not None:
+                    actions["Play"] = partial(self._context_play, target)
+            if playlist_client and playlist_client.auth.has_scopes(
+                *PLAYLIST_EDIT_SCOPES, PLAYLIST_SCOPE, COLLABORATIVE_SCOPE
+            ):
+                actions["Add to playlist"] = partial(
+                    self._open_playlist_picker, uri, rows
+                )
+        elif category in (SearchCategory.ALBUM, SearchCategory.PLAYLIST):
+            label = (
+                "Open album" if category is SearchCategory.ALBUM else "Open playlist"
+            )
+            if rows is self.library.playlist_rows or rows.id == "list-album":
+                actions[label] = partial(
+                    self.on_open_library_detail,
+                    OpenLibraryDetail(category, item, index),
+                )
+            else:
+                actions[label] = partial(
+                    self.search.open_catalog_item,
+                    category,
+                    item,
+                    from_artist=rows.id == "artist-releases",
+                )
+
+        if (
+            uri
+            and category in (SearchCategory.TRACK, SearchCategory.ALBUM)
+            and likes_client
+            and likes_client.auth.has_scopes(LIBRARY_SCOPE, LIBRARY_MODIFY_SCOPE)
+        ):
+            label = (
+                "Like / Unlike"
+                if category is SearchCategory.TRACK
+                else "Save / Unsave album"
+            )
+            actions[label] = partial(self._queue_like, uri, rows.id == "list-track")
+
+        if (
+            playlist_client
+            and uri
+            and category is SearchCategory.PLAYLIST
+            and (
+                self.library.playlist_index(uri) is not None
+                and playlist_client.auth.has_scopes(PLAYLIST_PUBLIC_EDIT_SCOPE)
+            )
+        ):
+            actions["Remove playlist from library"] = partial(
+                self._confirm_playlist_removal, item, rows
+            )
+
+        if (
+            playlist_client
+            and uri
+            and isinstance(rows, TrackList)
+            and rows.id == "detail-tracks"
+            and (playlist := self.search.selected_playlist()) is not None
+            and playlist[1].uri
+            and playlist_client.auth.has_scopes(*PLAYLIST_EDIT_SCOPES, PLAYLIST_SCOPE)
+        ):
+            detail_id, result = playlist
+            track = rows.tracks[index]
+            try:
+                snapshot = await playlist_client.playlist_removal_snapshot(result.uri)
+            except SpotifyError:
+                pass
+            else:
+                actions["Remove from playlist"] = partial(
+                    self._confirm_track_removal,
+                    rows,
+                    detail_id,
+                    result,
+                    track,
+                    snapshot,
+                )
+
+        if (
+            self.app.screen_stack[-1:] != [self]
+            or self._context_selection() != (rows, category, item)
+            or rows.highlighted != index
+        ):
+            return
+        if not actions:
+            self.notify("No actions available for this item.", severity="warning")
+            return
+
+        def finish(action: str | None) -> None:
+            if rows.is_mounted:
+                if option in rows.options:
+                    rows.highlighted = rows.options.index(option)
+                self.set_focus(rows, scroll_visible=False)
+            if action is not None:
+                actions[action]()
+
+        self.app.push_screen(ContextMenu(item.name, tuple(actions)), finish)
+
+    @work
+    async def _context_play(self, target: str | ContextPlayback) -> None:
+        if not await self.playback.play_track(target) and self.playback.message:
+            self.notify(self.playback.message, severity="warning", markup=False)
+        self._sync_player()
+
     def _selected_save_uri(self) -> str | None:
         if (uri := self._selected_track()) is not None:
             return uri if uri.startswith("spotify:track:") else None
@@ -591,7 +772,11 @@ class Browser(Screen[None]):
 
     def action_toggle_like(self) -> None:
         uri = self._selected_save_uri()
-        if uri is None or self.app.likes_client is None or uri in self._like_pending:
+        if uri is not None:
+            self._queue_like(uri, self.focused.id == "list-track")
+
+    def _queue_like(self, uri: str, from_liked_songs: bool) -> None:
+        if self.app.likes_client is None or uri in self._like_pending:
             return
         now = monotonic()
         if (
@@ -601,7 +786,7 @@ class Browser(Screen[None]):
         ):
             return
         self._like_pending.add(uri)
-        self._toggle_like(uri, self.focused.id == "list-track")
+        self._toggle_like(uri, from_liked_songs)
 
     @work
     async def _toggle_like(self, uri: str, from_liked_songs: bool) -> None:
@@ -653,11 +838,14 @@ class Browser(Screen[None]):
         if self._browsing_artist():
             self.search.action_release_group("album")
             return
-        client = self.app.playlist_client
         uri = self._selected_track()
-        if client is None or uri is None:
+        if uri is not None:
+            self._open_playlist_picker(uri, self.focused)
+
+    def _open_playlist_picker(self, uri: str, rows: Widget | None) -> None:
+        client = self.app.playlist_client
+        if client is None:
             return
-        rows = self.focused
         self._cancel_query()
 
         def restore_focus(playlist_uri: str | None) -> None:
@@ -691,11 +879,16 @@ class Browser(Screen[None]):
 
     def action_remove_open_playlist(self) -> None:
         playlist = self._playlist_removal_target()
+        if playlist is not None:
+            self._confirm_playlist_removal(playlist, self.focused)
+
+    def _confirm_playlist_removal(
+        self, playlist: SearchResult, origin: Widget | None
+    ) -> None:
         client = self.app.playlist_client
-        if client is None or playlist is None or playlist.uri is None:
+        if client is None or playlist.uri is None:
             return
         uri = playlist.uri
-        origin = self.focused
 
         def finish(removed: bool | None) -> None:
             restore = origin
@@ -739,18 +932,7 @@ class Browser(Screen[None]):
             ):
                 return
 
-            def finish(total: int | None) -> None:
-                if total is not None:
-                    self.search.playlist_track_removed(detail_id, index, total)
-                    self.notify(f"Track removed from {result.name}.", markup=False)
-                if rows.is_mounted and self._content_target() is rows:
-                    rows.focus()
-                else:
-                    self._focus_section(2)
-
-            self.app.push_screen(
-                RemoveTrack(client, result.uri, result.name, track, snapshot), finish
-            )
+            self._confirm_track_removal(rows, detail_id, result, track, snapshot)
         except SpotifyError as error:
             message = str(error)
             if isinstance(error, SignInRequired):
@@ -760,6 +942,34 @@ class Browser(Screen[None]):
                 self.notify(message, severity="warning", markup=False)
         finally:
             self._preparing_removal = False
+
+    def _confirm_track_removal(
+        self,
+        rows: TrackList,
+        detail_id: int,
+        playlist: SearchResult,
+        track: ContextTrack,
+        snapshot: str,
+    ) -> None:
+        client = self.app.playlist_client
+        if client is None or playlist.uri is None:
+            return
+
+        def finish(total: int | None) -> None:
+            if total is not None:
+                if track in rows.tracks:
+                    self.search.playlist_track_removed(
+                        detail_id, rows.tracks.index(track), total
+                    )
+                self.notify(f"Track removed from {playlist.name}.", markup=False)
+            if rows.is_mounted and self._content_target() is rows:
+                rows.focus()
+            else:
+                self._focus_section(2)
+
+        self.app.push_screen(
+            RemoveTrack(client, playlist.uri, playlist.name, track, snapshot), finish
+        )
 
     def action_toggle_playback(self) -> None:
         self.action_send_playback(PlaybackCommand.TOGGLE)

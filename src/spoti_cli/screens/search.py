@@ -13,6 +13,7 @@ from textual.widgets.option_list import Option
 from ..playback import ContextPlayback, LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
 from ..spotify.search import (
+    ContextTrack,
     ReleaseGroup,
     ReleasePage,
     SearchCategory,
@@ -243,35 +244,65 @@ class Search(Vertical):
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if event.option_list.id == "artist-releases":
             if event.option_index < len(self._releases):
-                album = self._releases[event.option_index]
-                self.remove_class("browse-artist")
-                self._show_detail(album, SearchCategory.ALBUM)
-                if self._loading_releases:
-                    self.query_one("#release-status", Static).update(
-                        "More releases available. Press m to load."
-                    )
-                self._loading_releases = False
-                self.workers.cancel_group(self, "artist-releases")
+                self.open_catalog_item(
+                    SearchCategory.ALBUM,
+                    self._releases[event.option_index],
+                    from_artist=True,
+                )
             return
         if event.option_list.id == "detail-tracks":
             tracks = self.query_one(TrackList).tracks
             if event.option_index < len(tracks) and self._context_uri:
                 track = tracks[event.option_index]
                 if track.result.uri and not self._playing:
-                    target = ContextPlayback(
-                        self._context_uri, track.position, track.result.uri
-                    )
-                    self._start_context(target)
+                    self._start_context(self.track_context(track))
             return
         if event.option_index >= len(self._results):
             return
         result = self._results[event.option_index]
         if self.category is not SearchCategory.TRACK:
-            self._show_detail(result)
+            self.open_catalog_item(self.category, result)
         elif not self._playing and result.uri:
             self._playing = True
             self.query_one("#search-status", Static).update("Starting playback…")
             self.app.run_worker(self._play_track(result.uri, self._search_id))
+
+    def open_catalog_item(
+        self,
+        category: SearchCategory,
+        result: SearchResult,
+        *,
+        from_artist: bool = False,
+    ) -> None:
+        if from_artist:
+            self.remove_class("browse-artist")
+            if self._loading_releases:
+                self.query_one("#release-status", Static).update(
+                    "More releases available. Press m to load."
+                )
+            self._loading_releases = False
+            self.workers.cancel_group(self, "artist-releases")
+        self._show_detail(result, category)
+
+    def catalog_selection(
+        self, rows: OptionList
+    ) -> tuple[SearchCategory, SearchResult] | None:
+        index = rows.highlighted
+        if index is None or not self.display:
+            return None
+        if rows.id == "artist-releases" and self.has_class("browse-artist"):
+            category, items = SearchCategory.ALBUM, self._releases
+        elif rows.id == "search-results" and not self.has_class("show-detail"):
+            category, items = self.category, self._results
+        else:
+            return None
+        return (category, items[index]) if index < len(items) else None
+
+    def track_context(self, track: ContextTrack) -> ContextPlayback | None:
+        uri = track.result.uri
+        if self._context_uri and uri:
+            return ContextPlayback(self._context_uri, track.position, uri)
+        return None
 
     def _show_detail(
         self, result: SearchResult, category: SearchCategory | None = None
@@ -491,20 +522,8 @@ class Search(Vertical):
         return None
 
     def selected_album(self, rows: OptionList) -> SearchResult | None:
-        index = rows.highlighted
-        if index is None or not self.display:
-            return None
-        if rows.id == "artist-releases" and self.has_class("browse-artist"):
-            items = self._releases
-        elif (
-            rows.id == "search-results"
-            and self.category is SearchCategory.ALBUM
-            and not self.has_class("show-detail")
-        ):
-            items = self._results
-        else:
-            return None
-        return items[index] if index < len(items) else None
+        selected = self.catalog_selection(rows)
+        return selected[1] if selected and selected[0] is SearchCategory.ALBUM else None
 
     def opened_playlist(self) -> tuple[int, SearchResult] | None:
         if (
@@ -631,8 +650,8 @@ class Search(Vertical):
         if self._context_uri and self._context_uri.startswith("spotify:playlist:"):
             self._start_context(ContextPlayback(self._context_uri))
 
-    def _start_context(self, target: ContextPlayback) -> None:
-        if self._playing:
+    def _start_context(self, target: ContextPlayback | None) -> None:
+        if self._playing or target is None:
             return
         self._playing = True
         self.query_one("#detail-status", Static).update("Starting playback…")

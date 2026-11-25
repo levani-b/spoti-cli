@@ -232,6 +232,10 @@ class SpotifyAuth:
                 }
             )
 
+    def has_scopes(self, *scopes: str) -> bool:
+        tokens = self._tokens or self.store.load()
+        return tokens is not None and set(scopes).issubset(tokens.scope.split())
+
     async def access_token(
         self,
         rejected: str | None = None,

@@ -353,7 +353,7 @@ Browser.narrow #browser-content {
     height: 1fr;
 }
 
-PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist {
+PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu {
     align: center middle;
     background: transparent;
 }
@@ -400,13 +400,13 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist {
     height: 3;
 }
 
-#playlist-picker-panel, #remove-dialog, #create-playlist-dialog {
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel {
     background: ansi_default;
     color: ansi_default;
 }
 
 .sidebar-section.active-section, #browser-content.active-section,
-#playlist-picker-panel, #remove-dialog, #create-playlist-dialog {
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel {
     border: double $active-green;
     border-title-color: $active-green;
 }
@@ -424,7 +424,8 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist {
     text-overflow: ellipsis;
 }
 
-#playlist-picker-choices > .option-list--option-highlighted {
+#playlist-picker-choices > .option-list--option-highlighted,
+#context-menu-actions > .option-list--option-highlighted {
     background: #303245;
     color: #e2d5ae;
 }
@@ -433,4 +434,26 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist {
     height: auto;
     padding: 0 1;
     color: #b9aa7e;
+}
+
+
+#context-menu-panel {
+    width: 44;
+    max-width: 100%;
+    height: auto;
+    padding: 0 1;
+}
+
+#context-menu-item {
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#context-menu-actions {
+    height: auto;
+    border: none;
+    padding: 0;
+    color: ansi_default;
+    background: ansi_default;
 }
