@@ -59,8 +59,13 @@ class SidebarRows(PlayingRows):
     def render_line(self, y: int) -> Strip:
         strip = super().render_line(y)
         if self.active_index is not None and option_index(strip) == self.active_index:
+            style = (
+                ACTIVE_STYLE.without_color
+                if self.active_index == self.highlighted and self._selection_visible()
+                else ACTIVE_STYLE
+            )
             return Strip(
-                Segment.apply_style(strip, post_style=ACTIVE_STYLE), strip.cell_length
+                Segment.apply_style(strip, post_style=style), strip.cell_length
             )
         return strip
 

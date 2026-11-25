@@ -6,6 +6,7 @@ from rich.style import Style
 from rich.text import Text
 from textual.message import Message
 from textual.strip import Strip
+from textual.style import Style as VisualStyle
 from textual.widgets import OptionList
 from textual.widgets.option_list import Option
 
@@ -66,6 +67,19 @@ class PlayingRows(OptionList):
     def _cursor_visible(self) -> bool:
         return self.show_marker_without_focus or self.screen.focused is self
 
+    def _selection_visible(self) -> bool:
+        return self._cursor_visible() and self.app.screen_stack[-1:] == [self.screen]
+
+    def get_visual_style(
+        self, *component_classes: str, partial: bool = False
+    ) -> VisualStyle:
+        highlighted = "option-list--option-highlighted"
+        if highlighted in component_classes and not self._selection_visible():
+            component_classes = tuple(
+                name for name in component_classes if name != highlighted
+            )
+        return super().get_visual_style(*component_classes, partial=partial)
+
     def render_line(self, y: int) -> Strip:
         strip = super().render_line(y)
         index = option_index(strip)
@@ -75,8 +89,7 @@ class PlayingRows(OptionList):
         if (
             index == self.highlighted
             and not option.disabled
-            and self._cursor_visible()
-            and self.app.screen_stack[-1:] == [self.screen]
+            and self._selection_visible()
             and (y == 0 or option_index(super().render_line(y - 1)) != index)
         ):
             strip = Strip.join(

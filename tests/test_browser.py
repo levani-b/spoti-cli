@@ -1,5 +1,6 @@
 import asyncio
 
+from rich.color import Color as RichColor
 from textual.color import Color
 from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, ProgressBar, Static
@@ -360,13 +361,28 @@ async def test_focus_returns_to_search_when_results_are_cleared() -> None:
 
 
 def visible_selection_markers(browser):
-    return [
-        (rows.id, line.text.strip())
-        for rows in browser.query(PlayingRows)
-        if rows.region.height
-        for y in range(rows.size.height)
-        if (line := rows.render_line(y)).text.startswith("> ")
-    ]
+    markers = []
+    yellow = RichColor.parse("#e2d5ae")
+    gray = RichColor.parse("#303245")
+    green = RichColor.parse(ACTIVE_GREEN)
+    for rows in browser.query(PlayingRows):
+        if not rows.region.height:
+            continue
+        for y in range(rows.size.height):
+            line = rows.render_line(y)
+            selected = line.text.startswith("> ")
+            styles = [segment.style for segment in line if segment.style]
+            if selected:
+                assert any(
+                    style.bgcolor == gray and style.color in (yellow, green)
+                    for style in styles
+                )
+                markers.append((rows.id, line.text.strip()))
+            else:
+                assert all(
+                    style.bgcolor != gray and style.color != yellow for style in styles
+                )
+    return markers
 
 
 async def test_browser_selection_follows_focus_while_opened_items_stay_marked() -> None:
@@ -389,12 +405,17 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         )
 
     async def search(query, category):
-        return [tracks[0].result]
+        return [track.result for track in tracks]
 
     async def context(uri, offset):
         return TrackPage(tracks, None)
 
-    app = SpotiApp(LivePlayback(), search, context, saved_items=saved)
+    async def fetch():
+        return PlaybackSnapshot(
+            Track("First song", "Artist", 1, uri=tracks[0].result.uri), 0, True
+        )
+
+    app = SpotiApp(LivePlayback(fetch), search, context, saved_items=saved)
     async with app.run_test(size=(100, 30)) as pilot:
         await pilot.press("ctrl+g")
         await app.workers.wait_for_complete()
@@ -417,13 +438,16 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         assert [marker[0] for marker in markers] == ["list-playlist", "detail-tracks"]
         assert markers[0][1] == "> Playlist 1"
         assert markers[1][1].startswith("> First song")
+        assert any(
+            segment.style
+            and segment.style.color == RichColor.parse(ACTIVE_GREEN)
+            and segment.style.bgcolor == RichColor.parse("#303245")
+            for segment in browser.query_one("#detail-tracks", PlayingRows).render_line(
+                0
+            )
+        )
         assert_active_section(browser, "content")
         assert sidebar.active_index == 0
-        assert any(
-            seg.style and seg.style.color == ACTIVE_STYLE.color
-            for seg in sidebar.render_line(0)
-        )
-
         await pilot.press("down")
         assert visible_selection_markers(browser)[1][1].startswith("> Second song")
         await pilot.press("tab")
@@ -485,6 +509,11 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         await pilot.press("shift+tab")
         assert visible_selection_markers(browser) == [
             ("search-results", "> First song")
+        ]
+
+        await pilot.press("down")
+        assert visible_selection_markers(browser) == [
+            ("search-results", "> Second song")
         ]
 
         await pilot.press("tab", "tab")
