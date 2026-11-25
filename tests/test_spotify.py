@@ -544,7 +544,10 @@ async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
             await asyncio.wait_for(started.wait(), timeout=2)
             artwork = app.screen.query_one(AlbumArtwork)
             await pilot.resize_terminal(80, 30)
-            placeholder = str(artwork.render())
+            assert artwork.is_loading
+            frame = str(artwork.render())
+            await pilot.pause(0.25)
+            assert str(artwork.render()) != frame
             section_height = artwork.size.height
 
             async def refresh():
@@ -556,6 +559,7 @@ async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
             await refresh()
             release.set()
             await pilot.pause()
+            assert not artwork.is_loading
             cover = artwork.render()
             assert str(cover).splitlines() == ["▀" * 28] * 14
             assert artwork.size.height == section_height
@@ -576,7 +580,8 @@ async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
 
             album = "invalid"
             await refresh()
-            assert str(artwork.render()) == placeholder
+            assert not artwork.is_loading
+            assert str(artwork.render()) != str(cover)
             assert artwork.size.height == section_height
 
             album = "second"

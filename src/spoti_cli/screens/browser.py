@@ -29,7 +29,7 @@ from ..spotify.search import ContextTrack, SearchCategory, SearchResult
 from .context_menu import ContextMenu
 from .create_playlist import CreatePlaylist
 from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
-from .mini_player import MiniPlayer, format_time
+from .mini_player import PROGRESS_INTERVAL, MiniPlayer, format_time, progress_sample
 from .now_playing import PLAYBACK_BINDINGS
 from .playlist_picker import PlaylistPicker
 from .remove_track import RemovePlaylist, RemoveTrack
@@ -89,7 +89,7 @@ class Browser(Screen[None]):
         self._return_to_search = False
         self._sidebar_focus = "search-query"
         self._query_timer: Timer | None = None
-        self._progress: tuple[int, int] | None = None
+        self._progress: tuple[float, float] | None = None
         self._playing_uri: str | None = None
         self._saved: dict[str, bool] = {}
         self._saved_uncertain: set[str] = set()
@@ -149,7 +149,7 @@ class Browser(Screen[None]):
         self.watch(self, "focused", self._highlight_focus, init=False)
         self.query_one("#search-query", Input).focus()
         self._sync_player()
-        self.set_interval(0.25, self._sync_player)
+        self.set_interval(PROGRESS_INTERVAL, self._sync_player)
         self.set_interval(5, self._poll_playback)
         if self.library.saved_items is not None:
             self.library.action_more(SearchCategory.PLAYLIST)
@@ -1018,21 +1018,24 @@ class Browser(Screen[None]):
         if self.app.screen_stack[-1:] != [self]:
             return
         self.query_one(MiniPlayer).sync()
-        position = int(self.playback.position)
         track = self.playback.track
         uri = track.uri if track else None
         if uri != self._playing_uri:
             self._playing_uri = uri
             for rows in self.query(PlayingRows):
                 rows.show_playing(uri)
-        duration = int(track.duration) if track else 0
-        if (position, duration) != self._progress:
+        duration = track.duration if track else 0
+        position = progress_sample(self.playback.position, duration)
+        previous = self._progress
+        if (position, duration) != previous:
             self._progress = (position, duration)
             self.query_one("#browser-progress", ProgressBar).update(
-                total=max(1, duration), progress=position
+                total=duration or 1, progress=position
             )
+        seconds = (int(position), int(duration))
+        if previous is None or seconds != (int(previous[0]), int(previous[1])):
             self.query_one("#browser-time", Static).update(
-                f"{format_time(position)} / {format_time(duration)}"
+                f"{format_time(seconds[0])} / {format_time(seconds[1])}"
                 if track
                 else "— / —"
             )

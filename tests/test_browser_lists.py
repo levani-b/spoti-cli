@@ -129,8 +129,9 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         await pilot.press("end")
         y = rows.scroll_offset.y
         assert (
-            app.screen.query_one("#detail-status", Static).render().plain
-            == "Loading tracks…"
+            app.screen.query_one("#detail-status", Static)
+            .render()
+            .plain.endswith("Loading tracks…")
         )
         await pilot.press("down", "down", "m")
         assert offsets == [0, 20]

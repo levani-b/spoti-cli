@@ -17,6 +17,7 @@ from ..spotify.errors import (
     SignInRequired,
     SpotifyError,
 )
+from ..widgets.loading import LoadingStatus
 from .track_list import PagedOptionList
 
 
@@ -42,7 +43,7 @@ class PlaylistPicker(ModalScreen[str | None]):
         with Vertical(id="playlist-picker-panel") as panel:
             panel.border_title = "Add to playlist"
             yield Input(placeholder="Filter playlists", id="playlist-picker-filter")
-            yield Static(id="playlist-picker-status", markup=False)
+            yield LoadingStatus(id="playlist-picker-status", markup=False)
             rows = PagedOptionList(id="playlist-picker-choices", compact=True)
             rows.show_marker_without_focus = True
             yield rows
@@ -79,15 +80,16 @@ class PlaylistPicker(ModalScreen[str | None]):
         ):
             return
         self._loading = True
-        self.query_one("#playlist-picker-status", Static).update("Loading playlists…")
         self._load_page(self._offset)
 
     @work
     async def _load_page(self, offset: int) -> None:
         try:
-            if self._owner_id is None:
-                self._owner_id = await self.client.get_playlist_owner_id()
-            page = await self.client.get_editable_playlists(self._owner_id, offset)
+            status = self.query_one("#playlist-picker-status", LoadingStatus)
+            with status.loading("Loading playlists…"):
+                if self._owner_id is None:
+                    self._owner_id = await self.client.get_playlist_owner_id()
+                page = await self.client.get_editable_playlists(self._owner_id, offset)
         except SpotifyError as error:
             self._load_failed = True
             self._show_error(error, retry=True)
@@ -123,18 +125,16 @@ class PlaylistPicker(ModalScreen[str | None]):
             rows.highlighted = next(
                 (index for index, (uri, _) in enumerate(matches) if uri == selected), 0
             )
-        if not self._load_failed and not self._submitting:
+        status = self.query_one("#playlist-picker-status", LoadingStatus)
+        if not self._load_failed and not self._submitting and not status.is_loading:
             message = ""
-            if not matches:
-                if self._offset is not None:
-                    message = "Loading playlists…"
-                else:
-                    message = (
-                        "No matching playlists."
-                        if self._choices
-                        else "No editable playlists found."
-                    )
-            self.query_one("#playlist-picker-status", Static).update(message)
+            if not matches and self._offset is None:
+                message = (
+                    "No matching playlists."
+                    if self._choices
+                    else "No editable playlists found."
+                )
+            status.update(message)
 
     def _fill_viewport(self) -> None:
         rows = self.query_one(PagedOptionList)

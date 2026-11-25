@@ -14,6 +14,7 @@ from textual.widgets.option_list import Option
 from ..playback import LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
 from ..spotify.search import ContextTrack, LibraryPage, SearchCategory, SearchResult
+from ..widgets.loading import LoadingStatus
 from .mini_player import MiniPlayer
 from .track_list import (
     PagedOptionList,
@@ -95,7 +96,7 @@ class Library(Vertical):
         self.playback = playback
         self.saved_items = saved_items
         self.playlist_rows = SidebarRows(id="list-playlist", compact=True)
-        self.playlist_status = Static(id="status-playlist", markup=False)
+        self.playlist_status = LoadingStatus(id="status-playlist", markup=False)
         self.category = SearchCategory.TRACK
         self._items: dict[SearchCategory, list[SearchResult]] = {
             category: [] for category in CATEGORIES
@@ -122,7 +123,7 @@ class Library(Vertical):
                 if category is SearchCategory.PLAYLIST:
                     yield Static("Select a playlist from the sidebar.")
                 else:
-                    yield Static(id=f"status-{category}", markup=False)
+                    yield LoadingStatus(id=f"status-{category}", markup=False)
                     if category in TRACK_CATEGORIES:
                         yield Static(
                             TrackColumns("Song", "Artist", "Length"),
@@ -182,7 +183,7 @@ class Library(Vertical):
         if self._offsets[category] is not None:
             self._offsets[category] -= 1
         if not self._items[category]:
-            self.query_one(f"#status-{category}", Static).update(
+            self.query_one(f"#status-{category}", LoadingStatus).update(
                 f"No saved {category.label.lower()} on the loaded pages."
             )
 
@@ -303,17 +304,17 @@ class Library(Vertical):
         status = (
             self.playlist_status
             if category is SearchCategory.PLAYLIST
-            else self.query_one(f"#status-{category}", Static)
+            else self.query_one(f"#status-{category}", LoadingStatus)
         )
         label = {
             SearchCategory.PLAYLIST: "playlists",
             SearchCategory.RECENT: "recently played tracks",
         }.get(category, f"saved {category.label.lower()}")
-        status.update(f"Loading {label}…")
         try:
             if self.saved_items is None:
                 raise SpotifyError("Spotify library access is unavailable.")
-            page = await self.saved_items(category, offset)
+            with status.loading(f"Loading {label}…"):
+                page = await self.saved_items(category, offset)
         except SpotifyError as error:
             self._failed.add(category)
             message = str(error)
@@ -444,7 +445,9 @@ class Library(Vertical):
             self.post_message(OpenLibraryDetail(category, result, index))
         elif not self._playing:
             self._playing = True
-            self.query_one(f"#status-{category}", Static).update("Starting playback…")
+            self.query_one(f"#status-{category}", LoadingStatus).update(
+                "Starting playback…"
+            )
             self.app.run_worker(self._play_track(result.uri, category))
 
     async def _play_track(self, uri: str, category: SearchCategory) -> None:
@@ -452,7 +455,7 @@ class Library(Vertical):
             accepted = await self.playback.play_track(uri)
             if self.is_mounted and self.app.screen is self.screen:
                 self.screen.query_one(MiniPlayer).sync()
-                self.query_one(f"#status-{category}", Static).update(
+                self.query_one(f"#status-{category}", LoadingStatus).update(
                     self.playback.message
                     or ("" if accepted else "Playback unavailable.")
                 )

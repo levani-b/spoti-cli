@@ -21,6 +21,7 @@ from spoti_cli.spotify.search import (
     SearchResult,
     TrackPage,
 )
+from spoti_cli.widgets.loading import LoadingStatus
 
 
 def track_item(title: str, artist: str, identifier: str) -> dict:
@@ -138,14 +139,20 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
         await pilot.press("ctrl+g")
         query = app.screen.query_one(Input)
         results = app.screen.query_one("#search-results", OptionList)
-        status = app.screen.query_one("#search-status", Static)
+        status = app.screen.query_one("#search-status", LoadingStatus)
         query.value = "old"
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=1)
+        assert status.is_loading
+        frame = str(status.render())
+        await pilot.pause(0.25)
+        assert str(status.render()) != frame
         await pilot.press("slash")
+        assert query.has_focus
         query.value = "new"
         await pilot.press("enter")
         await app.workers.wait_for_complete()
+        assert not status.is_loading
         assert results.option_count == 1
         assert str(results.get_option_at_index(0).prompt) == "  New result · New artist"
         for value, message in (
@@ -156,6 +163,7 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
             query.value = value
             await pilot.press("enter")
             await app.workers.wait_for_complete()
+            assert not status.is_loading
             assert results.option_count == 0
             assert str(status.render()) == message
     assert requested == ["old", "new", "empty", "error"]

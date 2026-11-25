@@ -9,7 +9,7 @@ from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
 from ..widgets.artwork import AlbumArtwork
-from .mini_player import format_time
+from .mini_player import PROGRESS_INTERVAL, format_time, progress_sample
 
 PLAYBACK_BINDINGS = [
     Binding("p", "toggle_playback", "Play/Pause"),
@@ -37,7 +37,8 @@ class NowPlaying(Screen[None]):
         self.playback = playback
         self.artwork_http = artwork_http
         self._shown_snapshot = None
-        self._shown_position = -1
+        self._shown_position = -1.0
+        self._shown_seconds = -1
         self._shown_status = ""
         self._refreshing = False
 
@@ -83,7 +84,7 @@ class NowPlaying(Screen[None]):
     def on_mount(self) -> None:
         self.refresh_playback()
         self._show_playback_modes()
-        self.set_interval(0.25, self.refresh_playback)
+        self.set_interval(PROGRESS_INTERVAL, self.refresh_playback)
         if isinstance(self.playback, LivePlayback):
             self._request_refresh()
             self.set_interval(5, self._request_refresh)
@@ -160,6 +161,8 @@ class NowPlaying(Screen[None]):
         )
 
     def refresh_playback(self) -> None:
+        if self.app.screen is not self:
+            return
         track = self.playback.track
         if (
             isinstance(self.playback, LivePlayback)
@@ -174,7 +177,8 @@ class NowPlaying(Screen[None]):
             self.query_one("#progress", ProgressBar).update(
                 total=track.duration if track else 1
             )
-            self._shown_position = -1
+            self._shown_position = -1.0
+            self._shown_seconds = -1
             self._show_playback_modes()
         status = "▶ Playing" if self.playback.is_playing else "Ⅱ Paused"
         if isinstance(self.playback, LivePlayback) and self.playback.message:
@@ -184,12 +188,17 @@ class NowPlaying(Screen[None]):
             self.query_one("#playback-status", Static).update(status)
             self._shown_status = status
 
-        position = int(self.playback.position)
+        position = progress_sample(
+            self.playback.position, track.duration if track else 0
+        )
         if position != self._shown_position:
             self.query_one("#progress", ProgressBar).update(progress=position)
+            self._shown_position = position
+        seconds = int(position)
+        if seconds != self._shown_seconds:
             self.query_one("#playback-time", Static).update(
-                f"{format_time(position)} / {format_time(int(track.duration))}"
+                f"{format_time(seconds)} / {format_time(int(track.duration))}"
                 if track
                 else "— / —"
             )
-            self._shown_position = position
+            self._shown_seconds = seconds

@@ -2,10 +2,19 @@ from textual.widgets import Static
 
 from ..playback import LivePlayback
 
+PROGRESS_INTERVAL = 0.5
+
 
 def format_time(seconds: int) -> str:
     minutes, seconds = divmod(seconds, 60)
     return f"{minutes}:{seconds:02}"
+
+
+def progress_sample(position: float, duration: float) -> float:
+    """Show half-second steps, including the exact end of the track."""
+    if position >= duration:
+        return duration
+    return int(position / PROGRESS_INTERVAL) * PROGRESS_INTERVAL
 
 
 class MiniPlayer(Static):

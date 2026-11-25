@@ -21,6 +21,7 @@ from ..spotify.search import (
     SearchResult,
     TrackPage,
 )
+from ..widgets.loading import LoadingStatus
 from .mini_player import MiniPlayer
 from .track_list import (
     PagedOptionList,
@@ -94,7 +95,7 @@ class Search(Vertical):
                 ),
                 id="search-tabs",
             )
-            yield Static(
+            yield LoadingStatus(
                 "Enter a track name to search.", id="search-status", markup=False
             )
             yield PlayingRows(id="search-results")
@@ -106,7 +107,7 @@ class Search(Vertical):
             with Vertical(id="search-detail"):
                 with VerticalScroll(id="detail-info"):
                     yield Static(id="detail-metadata", markup=False)
-                yield Static(id="detail-status", markup=False)
+                yield LoadingStatus(id="detail-status", markup=False)
                 yield Static(
                     TrackColumns("Song", "Artist", "Length"),
                     id="track-columns",
@@ -114,7 +115,7 @@ class Search(Vertical):
                 )
                 yield TrackList()
                 yield Static(id="release-groups")
-                yield Static(id="release-status", markup=False)
+                yield LoadingStatus(id="release-status", markup=False)
                 yield PlayingRows(id="artist-releases")
                 yield Static(
                     "[Esc] Back to Search", id="detail-shortcuts", markup=False
@@ -202,6 +203,8 @@ class Search(Vertical):
         self._artist = None
         self.workers.cancel_group(self, "context-tracks")
         self.workers.cancel_group(self, "artist-releases")
+        self.query_one("#detail-status", LoadingStatus).stop_loading()
+        self.query_one("#release-status", LoadingStatus).stop_loading()
 
     def open_detail(self, category: SearchCategory, result: SearchResult) -> None:
         self.clear_detail()
@@ -227,6 +230,7 @@ class Search(Vertical):
         self._search_id += 1
         self._search_worker = None
         self.workers.cancel_group(self, "search")
+        self.query_one("#search-status", LoadingStatus).stop_loading()
 
     def submit(self, query: str) -> None:
         self.clear_detail()
@@ -248,7 +252,7 @@ class Search(Vertical):
     ) -> None:
         if search_id != self._search_id:
             return
-        status = self.query_one("#search-status", Static)
+        status = self.query_one("#search-status", LoadingStatus)
         if not query:
             status.update(f"Enter a {category} name to search.")
             return
@@ -257,9 +261,9 @@ class Search(Vertical):
                 "Spotify search is unavailable. Check your Spotify configuration."
             )
             return
-        status.update("Searching Spotify…")
         try:
-            matches = await self.search_catalog(query, category)
+            with status.loading("Searching Spotify…"):
+                matches = await self.search_catalog(query, category)
         except SpotifyError as error:
             if search_id == self._search_id:
                 message = str(error)
@@ -340,7 +344,7 @@ class Search(Vertical):
             self.open_catalog_item(self.category, result)
         elif not self._playing and result.uri:
             self._playing = True
-            self.query_one("#search-status", Static).update("Starting playback…")
+            self.query_one("#search-status", LoadingStatus).update("Starting playback…")
             self.app.run_worker(self._play_track(result.uri, self._search_id))
 
     def open_catalog_item(
@@ -353,9 +357,9 @@ class Search(Vertical):
         if from_artist:
             self.remove_class("browse-artist")
             if self._loading_releases:
-                self.query_one("#release-status", Static).update(
-                    "More releases available. Press m to load."
-                )
+                status = self.query_one("#release-status", LoadingStatus)
+                status.stop_loading()
+                status.update("More releases available. Press m to load.")
             self._loading_releases = False
             self.workers.cancel_group(self, "artist-releases")
         self._show_detail(result, category)
@@ -410,7 +414,9 @@ class Search(Vertical):
         self.query_one("#detail-shortcuts", Static).update(shortcuts)
         self._begin_detail_focus()
         if self.context_tracks is None or result.uri is None:
-            self.query_one("#detail-status", Static).update("Track list unavailable.")
+            self.query_one("#detail-status", LoadingStatus).update(
+                "Track list unavailable."
+            )
             self._finish_detail_focus()
         else:
             self.action_more_tracks()
@@ -503,7 +509,7 @@ class Search(Vertical):
             or self._artist is None
             or self._artist.uri is None
         ):
-            self.query_one("#release-status", Static).update(
+            self.query_one("#release-status", LoadingStatus).update(
                 "Artist releases unavailable."
             )
             self._finish_detail_focus()
@@ -528,10 +534,10 @@ class Search(Vertical):
     async def _load_releases(
         self, uri: str, group: ReleaseGroup, offset: int, detail_id: int
     ) -> None:
-        status = self.query_one("#release-status", Static)
-        status.update(f"Loading {group.label.lower()}…")
+        status = self.query_one("#release-status", LoadingStatus)
         try:
-            page = await self.artist_releases(uri, group, offset)
+            with status.loading(f"Loading {group.label.lower()}…"):
+                page = await self.artist_releases(uri, group, offset)
         except SpotifyError as error:
             if detail_id == self._detail_id:
                 message = str(error)
@@ -648,7 +654,7 @@ class Search(Vertical):
                 self._next_offset = None
         self._update_track_header(self._detail_result, SearchCategory.PLAYLIST, total)
         if not rows.tracks and self._next_offset is None:
-            self.query_one("#detail-status", Static).update("No tracks found.")
+            self.query_one("#detail-status", LoadingStatus).update("No tracks found.")
         elif not any(track.result.uri for track in rows.tracks):
             self.action_more_tracks()
 
@@ -685,10 +691,10 @@ class Search(Vertical):
 
     @work(exclusive=True, group="context-tracks")
     async def _load_tracks(self, uri: str, offset: int, detail_id: int) -> None:
-        status = self.query_one("#detail-status", Static)
-        status.update("Loading tracks…")
+        status = self.query_one("#detail-status", LoadingStatus)
         try:
-            page = await self.context_tracks(uri, offset)
+            with status.loading("Loading tracks…"):
+                page = await self.context_tracks(uri, offset)
         except SpotifyError as error:
             if detail_id == self._detail_id:
                 self._track_page_failed = True
@@ -741,7 +747,7 @@ class Search(Vertical):
         if self._playing or target is None:
             return
         self._playing = True
-        self.query_one("#detail-status", Static).update("Starting playback…")
+        self.query_one("#detail-status", LoadingStatus).update("Starting playback…")
         self.app.run_worker(self._play_context(target, self._detail_id))
 
     async def _play_context(self, target: ContextPlayback, detail_id: int) -> None:
@@ -750,7 +756,7 @@ class Search(Vertical):
             if self.is_mounted and self.app.screen_stack[-1:] == [self.screen]:
                 self._show_playback()
                 if detail_id == self._detail_id:
-                    self.query_one("#detail-status", Static).update(
+                    self.query_one("#detail-status", LoadingStatus).update(
                         self.playback.message
                         or ("" if accepted else "Playback unavailable.")
                     )
@@ -763,7 +769,7 @@ class Search(Vertical):
             if self.is_mounted and self.app.screen_stack[-1:] == [self.screen]:
                 self._show_playback()
                 if search_id == self._search_id:
-                    self.query_one("#search-status", Static).update(
+                    self.query_one("#search-status", LoadingStatus).update(
                         self.playback.message
                         or ("" if accepted else "Playback unavailable.")
                     )

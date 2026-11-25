@@ -10,8 +10,9 @@ from rich.style import Style
 from rich.text import Text
 from textual import work
 from textual.events import Resize
-from textual.widgets import Static
 from textual.worker import get_current_worker
+
+from .loading import LoadingStatus
 
 _MAX_COLUMNS = 28
 _PIXELS_PER_CELL = 2
@@ -78,7 +79,7 @@ def _cover(size: tuple[int, int], rgb: bytes, width: int) -> Text:
     return result
 
 
-class AlbumArtwork(Static):
+class AlbumArtwork(LoadingStatus):
     """Show the current cover or locally drawn placeholder in terminal cells."""
 
     def __init__(self, http: httpx.AsyncClient | None = None, *, id: str) -> None:
@@ -105,6 +106,7 @@ class AlbumArtwork(Static):
         if self._http is None or url == self._url:
             return
         self.workers.cancel_group(self, "cover")
+        self.stop_loading()
         self._url = url
         self._draw()
         if url in self._images:
@@ -113,7 +115,7 @@ class AlbumArtwork(Static):
             self._load(self._http, url)
 
     def _draw(self) -> None:
-        if not self._art_width:
+        if not self._art_width or self.is_loading:
             return
         image = self._images.get(self._url)
         art = (
@@ -127,15 +129,16 @@ class AlbumArtwork(Static):
     async def _load(self, http: httpx.AsyncClient, url: str) -> None:
         data = bytearray()
         try:
-            async with http.stream(
-                "GET", url, timeout=5, follow_redirects=False
-            ) as response:
-                response.raise_for_status()
-                async for chunk in response.aiter_bytes():
-                    if len(data) + len(chunk) > 2_000_000:
-                        return
-                    data.extend(chunk)
-            image = await asyncio.to_thread(_decode, bytes(data))
+            with self.loading(""):
+                async with http.stream(
+                    "GET", url, timeout=5, follow_redirects=False
+                ) as response:
+                    response.raise_for_status()
+                    async for chunk in response.aiter_bytes():
+                        if len(data) + len(chunk) > 2_000_000:
+                            raise ValueError("Artwork exceeds the byte limit")
+                        data.extend(chunk)
+                image = await asyncio.to_thread(_decode, bytes(data))
         except (
             httpx.HTTPError,
             httpx.InvalidURL,
@@ -143,6 +146,8 @@ class AlbumArtwork(Static):
             OSError,
             Image.DecompressionBombError,
         ):
+            if self._url == url and not get_current_worker().is_cancelled:
+                self._draw()
             return
         if self._url != url or get_current_worker().is_cancelled:
             return
