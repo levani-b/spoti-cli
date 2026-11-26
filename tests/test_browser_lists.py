@@ -111,7 +111,7 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         header = app.screen.query_one("#track-columns", Static)
         header_region = header.region
         first = rows.render_line(0)
-        assert first.text.startswith("> Song 0")
+        assert first.text.startswith("> ") and "Song 0" in first.text
         assert (
             "…" in first.text and "Test Artist" in first.text and "1:23" in first.text
         )
@@ -121,7 +121,8 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         assert all(label in labels for label in ("Song", "Artist", "Length"))
         assert cell_len(first.text.split("Test Artist")[0]) == labels.index("Artist")
         assert any(
-            segment.style and segment.style.color == PLAYING_STYLE.color
+            segment.text.startswith("Song 0")
+            and segment.style.color == PLAYING_STYLE.color
             for segment in first
         )
         rows.scroll_end(animate=False)
@@ -145,7 +146,7 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         app.screen_stack[-2]._request_refresh()
         await app.workers.wait_for_complete()
         selected = rows.render_line(19 - rows.scroll_offset.y)
-        assert selected.text.startswith("> Song 19")
+        assert selected.text.startswith("> ") and "Song 19" in selected.text
         assert any(
             segment.style and segment.style.color == PLAYING_STYLE.color
             for segment in selected
@@ -220,7 +221,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             first = rows.render_line(0).text
             assert rows.option_count == 3
             assert rows.get_option_at_index(2).disabled
-            assert first.startswith("> History Song")
+            assert first.startswith("> ") and "History Song" in first
             assert header.index("Artist") == first.index("History Artist")
             assert header.rstrip().endswith("Length")
             assert first.rstrip().endswith("2:00")
@@ -232,7 +233,10 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
             assert rows.highlighted == 1
-            assert rows.render_line(1).text.startswith("> History Song")
+            assert (
+                rows.render_line(1).text.startswith("> ")
+                and "History Song" in rows.render_line(1).text
+            )
     assert played == [b'{"uris":["spotify:track:history"]}']
     assert calls.count("/v1/me/player/recently-played") == 1
 
@@ -254,3 +258,84 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
         client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
         with pytest.raises(SpotifyError, match="denied access"):
             await client.get_saved_items(SearchCategory.RECENT, 0)
+
+
+async def test_equalizer_tracks_uri_and_playback_state() -> None:
+    track_id = "second"
+    playing = True
+
+    async def fetch():
+        if track_id is None:
+            return None
+        return PlaybackSnapshot(
+            Track("Same title", "Artist", 120, f"spotify:track:{track_id}"), 1, playing
+        )
+
+    async def search(query, category):
+        return [
+            SearchResult("Same title", uri=f"spotify:track:{key}")
+            for key in ("first", "second")
+        ]
+
+    app = SpotiApp(LivePlayback(fetch), search)
+    async with app.run_test() as pilot:
+        browser = app.screen
+        await pilot.press("x", "enter")
+        await app.workers.wait_for_complete()
+        rows = browser.query_one("#search-results", OptionList)
+
+        def bars(index):
+            line = rows.render_line(index).text
+            assert line[6:].startswith("Same title")
+            return line[2:5]
+
+        def title_style(index):
+            return next(
+                segment.style
+                for segment in rows.render_line(index)
+                if segment.text.startswith("Same title")
+            )
+
+        assert bars(0) == "   "
+        assert title_style(0).color != PLAYING_STYLE.color
+        assert title_style(1).color == PLAYING_STYLE.color
+        frame = bars(1)
+        assert len(frame) == 3 and frame.strip()
+        await pilot.pause(0.3)
+        assert bars(1) != frame
+        selection_style = next(iter(rows.render_line(0))).style
+        await pilot.press("down")
+        assert rows.render_line(1).text.startswith("> ")
+        assert next(iter(rows.render_line(1))).style.color == selection_style.color
+        assert title_style(1).bgcolor == selection_style.bgcolor
+        assert title_style(1).color == PLAYING_STYLE.color
+        assert bars(1).strip()
+
+        await pilot.press("ctrl+g")
+        hidden = bars(1)
+        await pilot.pause(0.3)
+        assert bars(1) == hidden
+        await pilot.press("ctrl+g")
+        assert app.screen is browser and rows.highlighted == 1
+
+        playing = False
+        await pilot.press("r")
+        await app.workers.wait_for_complete()
+        paused = bars(1)
+        await pilot.pause(0.3)
+        assert bars(1) == paused and paused.strip()
+        assert title_style(1).color == PLAYING_STYLE.color
+
+        track_id = "first"
+        await pilot.press("r")
+        await app.workers.wait_for_complete()
+        assert bars(0).strip() and bars(1) == "   "
+        assert title_style(0).color == PLAYING_STYLE.color
+        assert title_style(1).color != PLAYING_STYLE.color
+        assert rows.highlighted == 1
+
+        track_id = None
+        await pilot.press("r")
+        await app.workers.wait_for_complete()
+        assert bars(0) == bars(1) == "   "
+        assert title_style(0).color != PLAYING_STYLE.color

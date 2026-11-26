@@ -86,6 +86,8 @@ class Browser(Screen[None]):
         self._query_timer: Timer | None = None
         self._progress: tuple[float, float] | None = None
         self._playing_uri: str | None = None
+        self._equalizer_frame = 0
+        self._equalizer_timer = None
         self._saved: dict[str, bool] = {}
         self._saved_uncertain: set[str] = set()
         self._saved_lock = Lock()
@@ -143,17 +145,23 @@ class Browser(Screen[None]):
         self.library.display = False
         self.watch(self, "focused", self._highlight_focus, init=False)
         self.query_one("#search-query", Input).focus()
-        self.sync_playback()
         self.set_interval(PROGRESS_INTERVAL, self.sync_playback)
+        self._equalizer_timer = self.set_interval(
+            0.25, self._animate_equalizer, pause=True
+        )
+        self.sync_playback()
         if self.library.saved_items is not None:
             self.library.request_page(SearchCategory.PLAYLIST)
 
     def on_screen_resume(self) -> None:
+        self.sync_playback()
         self._highlight_focus()
         if isinstance(self.focused, PlayingRows):
             self.focused.refresh()
 
     def on_screen_suspend(self) -> None:
+        if self._equalizer_timer is not None:
+            self._equalizer_timer.pause()
         self._pending_library_focus = None
         self.search.pending_detail_focus = False
         self._highlight_section(None)
@@ -988,6 +996,13 @@ class Browser(Screen[None]):
             elif self.search.display:
                 self.search.retry_detail_page()
 
+    def _animate_equalizer(self) -> None:
+        if self.app.screen is not self or not self.playback.is_playing:
+            return
+        self._equalizer_frame += 1
+        for rows in self.query(PlayingRows):
+            rows.advance_equalizer(self._equalizer_frame)
+
     def sync_playback(self) -> None:
         if self.app.screen_stack[-1:] != [self]:
             return
@@ -996,8 +1011,14 @@ class Browser(Screen[None]):
         uri = track.uri if track else None
         if uri != self._playing_uri:
             self._playing_uri = uri
+            self._equalizer_frame = 0
             for rows in self.query(PlayingRows):
                 rows.show_playing(uri)
+        if self._equalizer_timer is not None:
+            if uri and self.playback.is_playing:
+                self._equalizer_timer.resume()
+            else:
+                self._equalizer_timer.pause()
         duration = track.duration if track else 0
         position = progress_sample(self.playback.position, duration)
         previous = self._progress

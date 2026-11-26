@@ -273,7 +273,10 @@ class Search(Vertical):
         results = self.query_one("#search-results", OptionList)
         results.add_options(
             TrackOption(
-                self._result_prompt(result), result.uri, disabled=not result.uri
+                self._result_prompt(result),
+                result.uri,
+                title=result.name,
+                disabled=not result.uri,
             )
             if category is SearchCategory.TRACK
             else Option(self._result_prompt(result))

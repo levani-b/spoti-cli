@@ -4,6 +4,7 @@ from rich.console import Console, ConsoleOptions, RenderResult
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
+from textual.geometry import Region
 from textual.message import Message
 from textual.strip import Strip
 from textual.style import Style as VisualStyle
@@ -15,6 +16,10 @@ from ..theme import ACTIVE_GREEN
 from .mini_player import format_time
 
 PLAYING_STYLE = Style(color=ACTIVE_GREEN)
+_TITLE_SPAN = Style(meta={"track_title": True})
+_EQUALIZER_FRAMES = ("▂▅▃", "▄▂▆", "▆▄▂", "▃▆▄")
+_EQUALIZER_WIDTH = len(_EQUALIZER_FRAMES[0])
+_TRACK_PREFIX = " " * (2 + _EQUALIZER_WIDTH + 1)
 
 
 def option_index(strip: Strip) -> int | None:
@@ -33,13 +38,17 @@ class TrackColumns:
     ) -> RenderResult:
         width = options.max_width
         length = min(width, 6)
-        available = max(0, width - length - 4)
+        available = max(0, width - length - len(_TRACK_PREFIX) - 2)
         artist = available * 2 // 5
         song = available - artist
-        line = Text("  ", no_wrap=True, overflow="crop")
-        for value, size in ((self.song, song), (self.artist, artist)):
+        line = Text(_TRACK_PREFIX, no_wrap=True, overflow="crop")
+        for index, (value, size) in enumerate(
+            ((self.song, song), (self.artist, artist))
+        ):
             cell = Text(" ".join(value.split()))
             cell.truncate(size, overflow="ellipsis", pad=True)
+            if index == 0:
+                cell.stylize(_TITLE_SPAN)
             line.append(cell)
             line.append(" ")
         line.append(self.length.rjust(length))
@@ -49,8 +58,18 @@ class TrackColumns:
 
 class TrackOption(Option):
     def __init__(
-        self, prompt: Text | TrackColumns, uri: str | None, *, disabled: bool = False
+        self,
+        prompt: Text | TrackColumns,
+        uri: str | None,
+        *,
+        title: str = "",
+        disabled: bool = False,
     ) -> None:
+        if isinstance(prompt, Text):
+            prompt = Text(_TRACK_PREFIX, no_wrap=True, overflow="crop") + prompt[2:]
+            prompt.stylize(
+                _TITLE_SPAN, len(_TRACK_PREFIX), len(_TRACK_PREFIX) + len(title)
+            )
         super().__init__(prompt, disabled=disabled)
         self.uri = uri
 
@@ -58,11 +77,31 @@ class TrackOption(Option):
 class PlayingRows(OptionList):
     show_marker_without_focus = False
     _playing_uri: str | None = None
+    _equalizer_frame = 0
 
     def show_playing(self, uri: str | None) -> None:
         if self._playing_uri != uri:
             self._playing_uri = uri
+            self._equalizer_frame = 0
             self.refresh()
+
+    def advance_equalizer(self, frame: int) -> None:
+        frame %= len(_EQUALIZER_FRAMES)
+        if not self._playing_uri or self._equalizer_frame == frame:
+            return
+        self._equalizer_frame = frame
+        if not self.is_on_screen:
+            return
+        for y in range(self.scrollable_content_region.height):
+            if self._playing_row(super().render_line(y)):
+                self.refresh(Region(0, y, self.size.width, 1))
+
+    def _playing_row(self, strip: Strip) -> bool:
+        index = option_index(strip)
+        if index is None or not self._playing_uri:
+            return False
+        option = self.get_option_at_index(index)
+        return isinstance(option, TrackOption) and option.uri == self._playing_uri
 
     def _cursor_visible(self) -> bool:
         return self.show_marker_without_focus or self.screen.focused is self
@@ -95,14 +134,20 @@ class PlayingRows(OptionList):
             strip = Strip.join(
                 (Strip([Segment(">", next(iter(strip)).style)], 1), strip.crop(1))
             )
-        if (
-            self._playing_uri
-            and isinstance(option, TrackOption)
-            and option.uri == self._playing_uri
-        ):
-            strip = Strip(
-                Segment.apply_style(strip, post_style=PLAYING_STYLE), strip.cell_length
+        if strip.cell_length >= 2 + _EQUALIZER_WIDTH and self._playing_row(strip):
+            prefix_end = 2 + _EQUALIZER_WIDTH
+            style = next(iter(strip.crop(2, prefix_end))).style
+            bars = Segment(
+                _EQUALIZER_FRAMES[self._equalizer_frame],
+                (style or Style()) + PLAYING_STYLE,
             )
+            tail = Strip(
+                Segment(segment.text, segment.style + PLAYING_STYLE)
+                if segment.style and segment.style.meta.get("track_title")
+                else segment
+                for segment in strip.crop(prefix_end)
+            )
+            strip = Strip.join((strip.crop(0, 2), Strip([bars]), tail))
         return strip
 
 
