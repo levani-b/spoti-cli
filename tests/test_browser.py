@@ -96,7 +96,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         assert browser.focused is rows
         assert_active_section(browser, "content")
         assert (
-            rows.render_line(0).text.startswith("> ")
+            rows.render_line(0).text.startswith(">")
             and "First" in rows.render_line(0).text
         )
         assert sections.active_index == 0
@@ -373,7 +373,7 @@ def visible_selection_markers(browser):
             continue
         for y in range(rows.size.height):
             line = rows.render_line(y)
-            selected = line.text.startswith("> ")
+            selected = line.text.startswith(">")
             styles = [segment.style for segment in line if segment.style]
             if selected:
                 assert any(
@@ -440,7 +440,7 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         markers = visible_selection_markers(browser)
         assert [marker[0] for marker in markers] == ["list-playlist", "detail-tracks"]
         assert markers[0][1] == "> Playlist 1"
-        assert markers[1][1].startswith("> ") and "First song" in markers[1][1]
+        assert markers[1][1].startswith(">") and "First song" in markers[1][1]
         assert any(
             segment.style
             and segment.style.color == RichColor.parse(ACTIVE_GREEN)
@@ -453,7 +453,7 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         assert sidebar.active_index == 0
         await pilot.press("down")
         assert (
-            visible_selection_markers(browser)[1][1].startswith("> ")
+            visible_selection_markers(browser)[1][1].startswith(">")
             and "Second song" in visible_selection_markers(browser)[1][1]
         )
         await pilot.press("tab")
@@ -485,7 +485,7 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         markers = visible_selection_markers(browser)
         assert [marker[0] for marker in markers] == ["list-playlist", "detail-tracks"]
         assert markers[0][1] == "> Playlist 2"
-        assert markers[1][1].startswith("> ") and "Second song" in markers[1][1]
+        assert markers[1][1].startswith(">") and "Second song" in markers[1][1]
         assert_active_section(browser, "content")
         assert browser.search.opened_playlist()[1].name == "Playlist 1"
         await pilot.press("shift+tab", "enter")
@@ -513,11 +513,11 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         await app.workers.wait_for_complete()
         assert library.active_index is None and sidebar.active_index is None
         [(list_id, selection)] = visible_selection_markers(browser)
-        assert list_id == "search-results" and selection[6:] == "First song"
+        assert list_id == "search-results" and selection[7:].startswith("First song")
 
         await pilot.press("down")
         [(list_id, selection)] = visible_selection_markers(browser)
-        assert list_id == "search-results" and selection[6:] == "Second song"
+        assert list_id == "search-results" and selection[7:].startswith("Second song")
 
         await pilot.press("tab", "tab")
         assert visible_selection_markers(browser) == [
@@ -569,4 +569,4 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         await app.workers.wait_for_complete()
         assert library.active_index is None and sidebar.active_index is None
         [(list_id, selection)] = visible_selection_markers(browser)
-        assert list_id == "search-results" and selection[6:] == "First song"
+        assert list_id == "search-results" and selection[7:].startswith("First song")

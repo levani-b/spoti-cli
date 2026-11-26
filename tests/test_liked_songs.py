@@ -133,12 +133,12 @@ async def test_like_uses_selected_track_without_rendering_hearts(tmp_path, sourc
         async with app.run_test() as pilot:
             _, rows = await open_track_rows(app, pilot, source)
             before = rows.render_line(0).text
-            assert before.startswith("> ") and "Example Song" in before
+            assert before.startswith(">") and "Example Song" in before
             assert "♥" not in before and "♡" not in before
             assert requests == []
             await pilot.press("f")
             await app.workers.wait_for_complete()
-            assert rows.render_line(0).text[5:] == before[5:]
+            assert rows.render_line(0).text[6:] == before[6:]
             assert any(
                 segment.style and segment.style.color == PLAYING_STYLE.color
                 for segment in rows.render_line(0)
@@ -185,14 +185,14 @@ async def test_like_syncs_with_liked_songs_and_ignores_rapid_presses(tmp_path):
             await pilot.press("f", "f")
             assert writes == ["PUT"]
             assert (
-                results.render_line(0).text.startswith("> ")
+                results.render_line(0).text.startswith(">")
                 and "Example Song" in results.render_line(0).text
             )
             release.set()
             await app.workers.wait_for_complete()
             await pilot.pause()
             assert (
-                results.render_line(0).text.startswith("> ")
+                results.render_line(0).text.startswith(">")
                 and "Example Song" in results.render_line(0).text
             )
             assert "Saved to Liked Songs" in str(browser.query_one("Toast").render())
@@ -201,7 +201,7 @@ async def test_like_syncs_with_liked_songs_and_ignores_rapid_presses(tmp_path):
             await app.workers.wait_for_complete()
             assert liked.option_count == 1
             assert (
-                liked.render_line(0).text.startswith("> ")
+                liked.render_line(0).text.startswith(">")
                 and "Example Song" in liked.render_line(0).text
             )
             liked.focus()
@@ -211,7 +211,7 @@ async def test_like_syncs_with_liked_songs_and_ignores_rapid_presses(tmp_path):
             assert liked.option_count == 0
             assert browser.focused is browser.query_one("#browser-sections")
             result_line = results.render_line(0).text
-            assert result_line.startswith("  ") and result_line[6:].startswith(
+            assert result_line.startswith(" ") and result_line[7:].startswith(
                 "Example Song"
             )
             assert writes == ["PUT", "DELETE"]
@@ -247,7 +247,7 @@ async def test_like_failure_and_input_receives_f(tmp_path, missing_scope):
             message = str(browser.query_one("Toast").render())
             assert ("authorize" if missing_scope else "denied") in message
             assert (
-                rows.render_line(0).text.startswith("> ")
+                rows.render_line(0).text.startswith(">")
                 and "Example Song" in rows.render_line(0).text
             )
             await pilot.press("slash", "f")

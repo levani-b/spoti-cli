@@ -126,6 +126,7 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             tracks.focus()
             await pilot.pause()
             assert screen.focused is tracks
+            assert tracks.render_line(0).text.startswith(">   1.")
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert "Playing · Album Track" in str(

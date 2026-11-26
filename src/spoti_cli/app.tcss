@@ -200,6 +200,19 @@ Search.show-detail #search-detail {
 }
 
 Search.show-detail #search-query, Search.show-detail #search-status,
+#search-track-columns {
+    display: none;
+}
+
+Search.show-search-track-columns #search-results {
+    padding: 0;
+}
+
+Search.show-search-track-columns #search-track-columns {
+    display: block;
+}
+
+Search.show-detail #search-track-columns,
 Search.show-detail #search-results, Search.show-detail #search-shortcuts {
     display: none;
 }

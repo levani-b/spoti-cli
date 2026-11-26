@@ -115,7 +115,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             rows = library.query_one("#list-track", OptionList)
             labels = library.query_one("#liked-columns", Static).render_line(0).text
             song = rows.render_line(0).text
-            assert song.startswith("> ") and "First" in song
+            assert song.startswith(">   1.") and "First" in song
             assert labels.index("Artist") == song.index("Artist")
             assert labels.rstrip().endswith("Length")
             assert song.rstrip().endswith("2:00")
@@ -125,7 +125,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             await pilot.press("down", "enter")
             await app.workers.wait_for_complete()
             assert (
-                rows.render_line(2 - rows.scroll_offset.y).text.startswith("> ")
+                rows.render_line(2 - rows.scroll_offset.y).text.startswith(">")
                 and "Picked" in rows.render_line(2 - rows.scroll_offset.y).text
             )
             assert "Playing · Picked" in str(

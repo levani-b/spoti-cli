@@ -23,9 +23,9 @@ from ..spotify.search import (
 from ..widgets.loading import LoadingStatus
 from .mini_player import MiniPlayer
 from .track_list import (
+    TRACK_HEADERS,
     PagedOptionList,
     PlayingRows,
-    TrackColumns,
     TrackList,
     TrackOption,
 )
@@ -94,6 +94,9 @@ class Search(Vertical):
             yield LoadingStatus(
                 "Enter a track name to search.", id="search-status", markup=False
             )
+            yield Static(
+                TRACK_HEADERS, id="search-track-columns", classes="track-columns"
+            )
             yield PlayingRows(id="search-results")
             yield Static(
                 "[Tab] Focus  [1–4] Category  [↑/↓] Select  [Enter] Open  [Esc] Back",
@@ -105,7 +108,7 @@ class Search(Vertical):
                     yield Static(id="detail-metadata", markup=False)
                 yield LoadingStatus(id="detail-status", markup=False)
                 yield Static(
-                    TrackColumns("Song", "Artist", "Length"),
+                    TRACK_HEADERS,
                     id="track-columns",
                     classes="track-columns",
                 )
@@ -235,6 +238,7 @@ class Search(Vertical):
         self._search_id += 1
         self._results = []
         self.query_one("#search-results", OptionList).clear_options()
+        self.remove_class("show-search-track-columns")
         self._search_worker = self._search(
             self.last_query, self.category, self._search_id
         )
@@ -272,17 +276,15 @@ class Search(Vertical):
         self._results = matches
         results = self.query_one("#search-results", OptionList)
         results.add_options(
-            TrackOption(
-                self._result_prompt(result),
-                result.uri,
-                title=result.name,
-                disabled=not result.uri,
-            )
+            TrackOption(result, result.duration_ms)
             if category is SearchCategory.TRACK
             else Option(self._result_prompt(result))
             for result in matches
         )
         if matches:
+            self.set_class(
+                category is SearchCategory.TRACK, "show-search-track-columns"
+            )
             status.update("")
             results.highlighted = 0
             if position := self._result_positions.get(category):

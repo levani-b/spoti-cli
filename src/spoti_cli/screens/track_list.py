@@ -11,15 +11,18 @@ from textual.style import Style as VisualStyle
 from textual.widgets import OptionList
 from textual.widgets.option_list import Option
 
-from ..spotify.search import ContextTrack
+from ..spotify.search import ContextTrack, SearchResult
 from ..theme import ACTIVE_GREEN
 from .mini_player import format_time
 
 PLAYING_STYLE = Style(color=ACTIVE_GREEN)
 _TITLE_SPAN = Style(meta={"track_title": True})
 _EQUALIZER_FRAMES = ("▂▅▃", "▄▂▆", "▆▄▂", "▃▆▄")
-_EQUALIZER_WIDTH = len(_EQUALIZER_FRAMES[0])
-_TRACK_PREFIX = " " * (2 + _EQUALIZER_WIDTH + 1)
+_CURSOR_WIDTH = 1
+_TRACK_MARKER_WIDTH = 5
+_COLUMN_GAP = " "
+_TRACK_MARKER_END = _CURSOR_WIDTH + _TRACK_MARKER_WIDTH
+_TRACK_PREFIX_WIDTH = _TRACK_MARKER_END + len(_COLUMN_GAP)
 
 
 def option_index(strip: Strip) -> int | None:
@@ -32,16 +35,19 @@ class TrackColumns:
     song: str
     artist: str
     length: str
+    marker: str = ""
 
     def __rich_console__(
         self, console: Console, options: ConsoleOptions
     ) -> RenderResult:
         width = options.max_width
         length = min(width, 6)
-        available = max(0, width - length - len(_TRACK_PREFIX) - 2)
+        available = max(0, width - length - _TRACK_PREFIX_WIDTH - 2)
         artist = available * 2 // 5
         song = available - artist
-        line = Text(_TRACK_PREFIX, no_wrap=True, overflow="crop")
+        prefix = " " * _CURSOR_WIDTH + self.marker.center(_TRACK_MARKER_WIDTH)
+        prefix += _COLUMN_GAP
+        line = Text(prefix, no_wrap=True, overflow="crop")
         for index, (value, size) in enumerate(
             ((self.song, song), (self.artist, artist))
         ):
@@ -50,28 +56,24 @@ class TrackColumns:
             if index == 0:
                 cell.stylize(_TITLE_SPAN)
             line.append(cell)
-            line.append(" ")
+            line.append(_COLUMN_GAP)
         line.append(self.length.rjust(length))
         line.truncate(width, overflow="crop")
         yield line
 
 
+TRACK_HEADERS = TrackColumns("Song", "Artist", "Length", marker="#")
+
+
 class TrackOption(Option):
-    def __init__(
-        self,
-        prompt: Text | TrackColumns,
-        uri: str | None,
-        *,
-        title: str = "",
-        disabled: bool = False,
-    ) -> None:
-        if isinstance(prompt, Text):
-            prompt = Text(_TRACK_PREFIX, no_wrap=True, overflow="crop") + prompt[2:]
-            prompt.stylize(
-                _TITLE_SPAN, len(_TRACK_PREFIX), len(_TRACK_PREFIX) + len(title)
-            )
-        super().__init__(prompt, disabled=disabled)
-        self.uri = uri
+    def __init__(self, result: SearchResult, duration_ms: int | None) -> None:
+        prompt = TrackColumns(
+            result.name,
+            result.byline or "—",
+            format_time(duration_ms // 1000) if duration_ms is not None else "—",
+        )
+        super().__init__(prompt, disabled=not result.uri)
+        self.uri = result.uri
 
 
 class PlayingRows(OptionList):
@@ -132,22 +134,32 @@ class PlayingRows(OptionList):
             and (y == 0 or option_index(super().render_line(y - 1)) != index)
         ):
             strip = Strip.join(
-                (Strip([Segment(">", next(iter(strip)).style)], 1), strip.crop(1))
+                (
+                    Strip([Segment(">", next(iter(strip)).style)], _CURSOR_WIDTH),
+                    strip.crop(_CURSOR_WIDTH),
+                )
             )
-        if strip.cell_length >= 2 + _EQUALIZER_WIDTH and self._playing_row(strip):
-            prefix_end = 2 + _EQUALIZER_WIDTH
-            style = next(iter(strip.crop(2, prefix_end))).style
-            bars = Segment(
-                _EQUALIZER_FRAMES[self._equalizer_frame],
-                (style or Style()) + PLAYING_STYLE,
-            )
-            tail = Strip(
-                Segment(segment.text, segment.style + PLAYING_STYLE)
-                if segment.style and segment.style.meta.get("track_title")
-                else segment
-                for segment in strip.crop(prefix_end)
-            )
-            strip = Strip.join((strip.crop(0, 2), Strip([bars]), tail))
+        if isinstance(option, TrackOption) and strip.cell_length > _CURSOR_WIDTH:
+            marker_end = min(_TRACK_MARKER_END, strip.cell_length)
+            marker_width = marker_end - _CURSOR_WIDTH
+            style = next(iter(strip.crop(_CURSOR_WIDTH, marker_end))).style
+            tail = strip.crop(marker_end)
+            number = str(index + 1)
+            number_label = f"{number}." if len(number) < _TRACK_MARKER_WIDTH else number
+            marker = number_label.rjust(_TRACK_MARKER_WIDTH)
+            if self._playing_row(strip):
+                marker = _EQUALIZER_FRAMES[self._equalizer_frame].center(
+                    _TRACK_MARKER_WIDTH
+                )
+                style = (style or Style()) + PLAYING_STYLE
+                tail = Strip(
+                    Segment(segment.text, segment.style + PLAYING_STYLE)
+                    if segment.style and segment.style.meta.get("track_title")
+                    else segment
+                    for segment in tail
+                )
+            marker_strip = Strip([Segment(marker[:marker_width], style)])
+            strip = Strip.join((strip.crop(0, _CURSOR_WIDTH), marker_strip, tail))
         return strip
 
 
@@ -221,16 +233,5 @@ class TrackList(PagedOptionList):
     def append_tracks(self, tracks: list[ContextTrack]) -> None:
         self.tracks.extend(tracks)
         self.add_options(
-            TrackOption(
-                TrackColumns(
-                    track.result.name,
-                    track.result.byline or "—",
-                    format_time(track.duration_ms // 1000)
-                    if track.duration_ms is not None
-                    else "—",
-                ),
-                track.result.uri,
-                disabled=not track.result.uri,
-            )
-            for track in tracks
+            TrackOption(track.result, track.duration_ms) for track in tracks
         )

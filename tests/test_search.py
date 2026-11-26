@@ -83,19 +83,19 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
             results = app.screen.query_one("#search-results", OptionList)
             assert results.option_count == 10
             assert (
-                str(results.get_option_at_index(0).prompt)
-                == "      Night Relay 0 · Artist 0"
+                results.get_option_at_index(0).prompt.song == "Night Relay 0"
+                and results.get_option_at_index(0).prompt.artist == "Artist 0"
             )
             assert app.screen.focused is results
             await pilot.press(*(["down"] * 9), "up")
             assert results.highlighted == 8
             assert (
-                str(results.get_option_at_index(0).prompt)
-                == "      Night Relay 0 · Artist 0"
+                results.get_option_at_index(0).prompt.song == "Night Relay 0"
+                and results.get_option_at_index(0).prompt.artist == "Artist 0"
             )
             assert (
-                str(results.get_option_at_index(8).prompt)
-                == "      Night Relay 8 · Artist 8"
+                results.get_option_at_index(8).prompt.song == "Night Relay 8"
+                and results.get_option_at_index(8).prompt.artist == "Artist 8"
             )
             assert results.scroll_y > 0
             assert mini.region.bottom <= app.screen.size.height
@@ -155,8 +155,8 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
         assert not status.is_loading
         assert results.option_count == 1
         assert (
-            str(results.get_option_at_index(0).prompt)
-            == "      New result · New artist"
+            results.get_option_at_index(0).prompt.song == "New result"
+            and results.get_option_at_index(0).prompt.artist == "New artist"
         )
         for value, message in (
             ("empty", "No tracks found."),

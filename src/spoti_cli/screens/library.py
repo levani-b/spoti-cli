@@ -17,9 +17,9 @@ from ..spotify.search import ContextTrack, LibraryPage, SearchCategory, SearchRe
 from ..widgets.loading import LoadingStatus
 from .mini_player import MiniPlayer
 from .track_list import (
+    TRACK_HEADERS,
     PagedOptionList,
     PlayingRows,
-    TrackColumns,
     TrackList,
     option_index,
 )
@@ -130,7 +130,7 @@ class Library(Vertical):
                     yield LoadingStatus(id=f"status-{category}", markup=False)
                     if category in TRACK_CATEGORIES:
                         yield Static(
-                            TrackColumns("Song", "Artist", "Length"),
+                            TRACK_HEADERS,
                             id="liked-columns"
                             if category is SearchCategory.TRACK
                             else "recent-columns",

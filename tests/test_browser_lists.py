@@ -111,14 +111,18 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         header = app.screen.query_one("#track-columns", Static)
         header_region = header.region
         first = rows.render_line(0)
-        assert first.text.startswith("> ") and "Song 0" in first.text
+        assert first.text.startswith(">") and "Song 0" in first.text
         assert (
             "…" in first.text and "Test Artist" in first.text and "1:23" in first.text
         )
         assert cell_len(first.text) == rows.scrollable_content_region.width
         assert rows.styles.scrollbar_size_vertical == 0
         labels = header.render_line(0).text
-        assert all(label in labels for label in ("Song", "Artist", "Length"))
+        assert labels.split() == ["#", "Song", "Artist", "Length"]
+        assert labels.index("#") == 3
+        assert labels.index("Song") == 7
+        assert first.text[2:5].strip()
+        assert first.text[6] == " "
         assert cell_len(first.text.split("Test Artist")[0]) == labels.index("Artist")
         assert any(
             segment.text.startswith("Song 0")
@@ -139,6 +143,9 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         release.set()
         await app.workers.wait_for_complete()
         assert rows.option_count == 21
+        last_line = rows.render_line(20 - rows.scroll_offset.y).text
+        assert last_line[1:6] == "  21."
+        assert cell_len(last_line.split("Test Artist")[0]) == labels.index("Artist")
         assert rows.highlighted == 19
         assert rows.scroll_offset.y == y
         assert header.region.y == header_region.y
@@ -146,7 +153,7 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         app.screen_stack[-2]._request_refresh()
         await app.workers.wait_for_complete()
         selected = rows.render_line(19 - rows.scroll_offset.y)
-        assert selected.text.startswith("> ") and "Song 19" in selected.text
+        assert selected.text.startswith(">") and "Song 19" in selected.text
         assert any(
             segment.style and segment.style.color == PLAYING_STYLE.color
             for segment in selected
@@ -221,7 +228,9 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             first = rows.render_line(0).text
             assert rows.option_count == 3
             assert rows.get_option_at_index(2).disabled
-            assert first.startswith("> ") and "History Song" in first
+            assert first.startswith(">") and "History Song" in first
+            assert rows.render_line(2).text[1:6].strip() == "3."
+            assert header.index("#") == 3
             assert header.index("Artist") == first.index("History Artist")
             assert header.rstrip().endswith("Length")
             assert first.rstrip().endswith("2:00")
@@ -234,7 +243,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             await app.workers.wait_for_complete()
             assert rows.highlighted == 1
             assert (
-                rows.render_line(1).text.startswith("> ")
+                rows.render_line(1).text.startswith(">")
                 and "History Song" in rows.render_line(1).text
             )
     assert played == [b'{"uris":["spotify:track:history"]}']
@@ -273,8 +282,8 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
 
     async def search(query, category):
         return [
-            SearchResult("Same title", uri=f"spotify:track:{key}")
-            for key in ("first", "second")
+            SearchResult("Same title", "Same artist", uri=f"spotify:track:{key}")
+            for key in ("first", "second", *map(str, range(3, 101)))
         ]
 
     app = SpotiApp(LivePlayback(fetch), search)
@@ -286,8 +295,8 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
 
         def bars(index):
             line = rows.render_line(index).text
-            assert line[6:].startswith("Same title")
-            return line[2:5]
+            assert line[7:].startswith("Same title")
+            return line[1:6].strip()
 
         def title_style(index):
             return next(
@@ -296,16 +305,28 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
                 if segment.text.startswith("Same title")
             )
 
-        assert bars(0) == "   "
+        assert bars(0) == "1."
+        header = browser.query_one("#search-track-columns", Static).render_line(0).text
+        assert header.split() == ["#", "Song", "Artist", "Length"]
+        assert header.index("#") == 3 and header.index("Song") == 7
+        assert header.index("Artist") == rows.render_line(0).text.index("Same artist")
+        assert rows.render_line(0).text.startswith(">   1. Same title")
+        assert rows.render_line(9).text.startswith("   10. Same title")
         assert title_style(0).color != PLAYING_STYLE.color
         assert title_style(1).color == PLAYING_STYLE.color
         frame = bars(1)
         assert len(frame) == 3 and frame.strip()
         await pilot.pause(0.3)
         assert bars(1) != frame
+        marker_center = header.index("#")
+        assert rows.render_line(1).text[marker_center - 1 : marker_center + 2] == bars(
+            1
+        )
+        assert rows.render_line(1).text[6] == " "
         selection_style = next(iter(rows.render_line(0))).style
         await pilot.press("down")
-        assert rows.render_line(1).text.startswith("> ")
+        assert rows.render_line(1).text.startswith(">")
+        assert rows.render_line(1).text[1:6] == bars(1).center(5)
         assert next(iter(rows.render_line(1))).style.color == selection_style.color
         assert title_style(1).bgcolor == selection_style.bgcolor
         assert title_style(1).color == PLAYING_STYLE.color
@@ -329,7 +350,7 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
         track_id = "first"
         await pilot.press("r")
         await app.workers.wait_for_complete()
-        assert bars(0).strip() and bars(1) == "   "
+        assert len(bars(0)) == 3 and bars(1) == "2."
         assert title_style(0).color == PLAYING_STYLE.color
         assert title_style(1).color != PLAYING_STYLE.color
         assert rows.highlighted == 1
@@ -337,5 +358,20 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
         track_id = None
         await pilot.press("r")
         await app.workers.wait_for_complete()
-        assert bars(0) == bars(1) == "   "
+        assert (bars(0), bars(1)) == ("1.", "2.")
         assert title_style(0).color != PLAYING_STYLE.color
+
+        await pilot.press("end")
+        line = rows.render_line(99 - rows.scroll_offset.y).text
+        assert line.startswith("> 100.")
+        assert line.index("Same title") == header.index("Song")
+        assert line.index("Same artist") == header.index("Artist")
+        await pilot.press("up")
+        unselected = rows.render_line(99 - rows.scroll_offset.y).text
+        assert unselected == " " + line[1:]
+
+        await pilot.press("home", *("down",) * 9)
+        tenth = rows.render_line(9 - rows.scroll_offset.y).text
+        first = rows.render_line(-rows.scroll_offset.y).text
+        assert tenth.startswith(">  10. Same title")
+        assert first.startswith("    1. Same title")
