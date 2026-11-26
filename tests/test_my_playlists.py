@@ -104,7 +104,7 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
             assert isinstance(library, Browser)
             rows = library.query_one("#list-playlist", OptionList)
             assert str(rows.get_option_at_index(0).prompt) == "  Owned Mix"
-            await pilot.press("m")
+            await pilot.press("down")
             await app.workers.wait_for_complete()
             await pilot.press("enter")
             await app.workers.wait_for_complete()
@@ -182,7 +182,7 @@ async def test_playlist_list_permission_failure_and_retry(tmp_path) -> None:
             assert app.screen.focused is app.screen.query_one("#list-playlist")
             status = app.screen.query_one("#status-playlist", Static)
             assert "could not load your playlists (503)" in str(status.render())
-            await pilot.press("m")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             assert "No playlists" in str(status.render())
     assert playlist_calls == 2

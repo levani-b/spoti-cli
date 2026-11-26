@@ -118,10 +118,14 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         )
         assert rows.highlighted == 1
 
-        await pilot.press("f6")
+        hints = str(browser.query_one("#browser-keys", Static).render())
+        assert "[F6]" not in hints and "[m]" not in hints
+        await pilot.press("f6", "m")
+        assert browser.focused is rows
+        await pilot.press("tab")
         assert browser.focused in sidebar.walk_children()
         assert_active_section(browser, "search")
-        await pilot.press("f6")
+        await pilot.press("shift+tab")
         assert browser.focused is rows
         await pilot.press("ctrl+g")
         assert isinstance(app.screen, NowPlaying)
@@ -182,7 +186,7 @@ async def test_browser_live_search_loading_empty_error_and_back() -> None:
         await pilot.press("tab", "2")
         await app.workers.wait_for_complete()
         rows = browser.query_one("#search-results", OptionList)
-        await pilot.press("f6", "enter")
+        await pilot.press("tab", "tab", "enter")
         assert app.screen is browser
         assert "Genres: rock" in str(
             browser.query_one("#detail-metadata", Static).render()

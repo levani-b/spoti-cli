@@ -52,7 +52,7 @@ async def test_sidebar_truncation_and_scroll_persist_when_changing_focus() -> No
         assert visible.startswith("> Playlist 19")
         assert "…" in visible and "Hidden owner" not in visible
         position = rows.scroll_offset
-        await pilot.press("f6", "f6")
+        await pilot.press("tab", "shift+tab")
         await pilot.pause()
         assert app.screen.focused is rows
         assert rows.highlighted == 19

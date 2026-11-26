@@ -108,9 +108,10 @@ class PlayingRows(OptionList):
 
 class PagedOptionList(PlayingRows):
     class NearEnd(Message):
-        def __init__(self, loaded_count: int) -> None:
+        def __init__(self, rows: "PagedOptionList") -> None:
             super().__init__()
-            self.loaded_count = loaded_count
+            self.rows = rows
+            self.loaded_count = rows.option_count
 
     def __init__(self, *, id: str, compact: bool = False) -> None:
         self._previous_highlight: int | None = None
@@ -125,7 +126,7 @@ class PagedOptionList(PlayingRows):
             and highlighted > previous
             and highlighted >= self.option_count - 3
         ):
-            self.post_message(self.NearEnd(self.option_count))
+            self.post_message(self.NearEnd(self))
 
     def action_cursor_down(self) -> None:
         start = self.highlighted + 1 if self.highlighted is not None else 0
@@ -134,12 +135,12 @@ class PagedOptionList(PlayingRows):
                 self.highlighted = index
                 return
         if self.option_count:
-            self.post_message(self.NearEnd(self.option_count))
+            self.post_message(self.NearEnd(self))
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
         super().watch_scroll_y(old_value, new_value)
         if new_value > old_value and new_value >= self.max_scroll_y - 3:
-            self.post_message(self.NearEnd(self.option_count))
+            self.post_message(self.NearEnd(self))
 
 
 class TrackList(PagedOptionList):

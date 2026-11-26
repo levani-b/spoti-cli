@@ -71,6 +71,10 @@ class SidebarRows(PlayingRows):
         return strip
 
 
+class PlaylistRows(SidebarRows, PagedOptionList):
+    pass
+
+
 class OpenLibraryDetail(Message):
     def __init__(
         self, category: SearchCategory, result: SearchResult, index: int
@@ -95,7 +99,7 @@ class Library(Vertical):
         super().__init__(id="browser-library")
         self.playback = playback
         self.saved_items = saved_items
-        self.playlist_rows = SidebarRows(id="list-playlist", compact=True)
+        self.playlist_rows = PlaylistRows(id="list-playlist", compact=True)
         self.playlist_status = LoadingStatus(id="status-playlist", markup=False)
         self.category = SearchCategory.TRACK
         self._items: dict[SearchCategory, list[SearchResult]] = {
@@ -134,7 +138,7 @@ class Library(Vertical):
                         )
                         yield TrackList(id=f"list-{category}")
                     else:
-                        yield PlayingRows(id=f"list-{category}")
+                        yield PagedOptionList(id=f"list-{category}")
 
     def rows(self, category: SearchCategory) -> OptionList:
         if category is SearchCategory.PLAYLIST:
@@ -146,7 +150,7 @@ class Library(Vertical):
         for section in CATEGORIES:
             self.query_one(f"#saved-{section}").display = section is category
         if category not in self._visited or category in self._saved_dirty:
-            self.action_more()
+            self.request_page()
         return category in self._loading
 
     def selected_album(self) -> SearchResult | None:
@@ -187,7 +191,7 @@ class Library(Vertical):
                 f"No saved {category.label.lower()} on the loaded pages."
             )
 
-    def action_more(self, category: SearchCategory | None = None) -> None:
+    def request_page(self, category: SearchCategory | None = None) -> None:
         category = category or self.category
         reload_saved = category in self._saved_dirty
         offset = 0 if reload_saved else self._offsets[category]
@@ -207,7 +211,7 @@ class Library(Vertical):
             return
         self._refresh_playlists_pending = False
         self._offsets[category] = 0
-        self.action_more(category)
+        self.request_page(category)
 
     def _append_playlists(self, items: list[SearchResult]) -> None:
         category = SearchCategory.PLAYLIST
@@ -280,21 +284,21 @@ class Library(Vertical):
 
     def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
         category = self.category
+        rows = self.rows(category)
         if (
             self.display
-            and category in TRACK_CATEGORIES
-            and category not in self._failed
-            and event.loaded_count == self.rows(category).option_count
+            and event.rows is rows
+            and event.loaded_count == rows.option_count
         ):
-            self.action_more(category)
+            self.request_next_page(category)
 
-    def more_or_retry(self) -> None:
-        if (
-            self.category not in TRACK_CATEGORIES
-            or self.category in self._failed
-            or self.category in self._saved_dirty
-        ):
-            self.action_more()
+    def request_next_page(self, category: SearchCategory) -> None:
+        if category not in self._failed:
+            self.request_page(category)
+
+    def retry_page(self, category: SearchCategory) -> None:
+        if category in self._failed:
+            self.request_page(category)
 
     @work
     async def _load_page(
@@ -321,7 +325,7 @@ class Library(Vertical):
             if isinstance(error, SignInRequired):
                 self.playback.needs_sign_in = True
                 message += " Press Ctrl+G, then r to authorize."
-            status.update(f"{message} [m] Retry")
+            status.update(f"{message} [r] Retry")
             self.post_message(self.PageFinished(category))
             return
         finally:
@@ -332,7 +336,7 @@ class Library(Vertical):
         if revision is not None:
             if revision != self._saved_revision[category]:
                 if self.display and self.category is category:
-                    self.action_more(category)
+                    self.request_page(category)
                 return
             page = LibraryPage(
                 [item for item in page.items if item.uri not in self._unsaved_uris],
@@ -364,8 +368,6 @@ class Library(Vertical):
             rows.add_options(self._option(item, category) for item in page.items)
         if not self._items[category]:
             status.update(f"No {label} on the loaded pages.")
-        elif page.next_offset is not None and category not in TRACK_CATEGORIES:
-            status.update("More items available. Press m to load.")
         else:
             status.update("")
         if (
@@ -381,7 +383,10 @@ class Library(Vertical):
                 None,
             )
 
-        self.post_message(self.PageFinished(category))
+        if rows.option_count == start and page.next_offset is not None:
+            self.request_next_page(category)
+        else:
+            self.post_message(self.PageFinished(category))
 
     def _replace_saved_items(
         self, category: SearchCategory, items: list[SearchResult]

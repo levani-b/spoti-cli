@@ -107,11 +107,11 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             assert str(releases.get_option_at_index(0).prompt) == "  A Single"
             await pilot.press("a")
             await app.workers.wait_for_complete()
-            await pilot.press("m")
+            await pilot.press("down")
             await app.workers.wait_for_complete()
             assert "could not load artist releases (500)" in str(status.render())
             assert releases.option_count == 1
-            await pilot.press("m")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             assert releases.option_count == 2
             releases.focus()

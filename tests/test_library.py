@@ -222,7 +222,7 @@ async def test_library_permission_error_refresh_and_empty_states(
             await pilot.press("ctrl+g", "r")
             await app.workers.wait_for_complete()
             await pilot.press("ctrl+g")
-            await pilot.press("m")
+            await pilot.press("r")
             await app.workers.wait_for_complete()
             assert "denied library access" in str(status.render())
             await pilot.press("down", "enter")

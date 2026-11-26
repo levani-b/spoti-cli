@@ -995,20 +995,16 @@ class SpotifyClient:
                 ) from None
             if url == RECENT_URL:
                 raise SpotifyError(
-                    "Cannot reach Spotify. Press m to retry loading listening history."
+                    "Cannot reach Spotify to load listening history."
                 ) from None
             if url in SAVED_URLS.values():
                 raise SpotifyError(
-                    "Cannot reach Spotify. Press m to retry loading your library."
+                    "Cannot reach Spotify to load your library."
                 ) from None
             if url.startswith(ARTISTS_URL):
-                raise SpotifyError(
-                    "Cannot reach Spotify. Press m to retry loading releases."
-                ) from None
+                raise SpotifyError("Cannot reach Spotify to load releases.") from None
             if url.startswith((ALBUMS_URL, PLAYLISTS_URL)):
-                raise SpotifyError(
-                    "Cannot reach Spotify. Press m to retry loading tracks."
-                ) from None
+                raise SpotifyError("Cannot reach Spotify to load tracks.") from None
             message = (
                 "Cannot reach Spotify. Submit your search to retry."
                 if url == SEARCH_URL

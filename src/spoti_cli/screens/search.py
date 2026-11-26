@@ -4,7 +4,6 @@ from dataclasses import replace
 from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
-from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
 from textual.message import Message
 from textual.widgets import Input, OptionList, Static, Tab, Tabs
@@ -46,10 +45,6 @@ class Search(Vertical):
     class ContentChanged(Message):
         pass
 
-    BINDINGS = [
-        Binding("m", "more_tracks", "Load more / retry"),
-    ]
-
     def __init__(
         self,
         playback: LivePlayback,
@@ -85,6 +80,7 @@ class Search(Vertical):
         self._release_uris: set[str] = set()
         self._release_offset: int | None = None
         self._loading_releases = False
+        self._release_page_failed = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="search-panel"):
@@ -116,7 +112,7 @@ class Search(Vertical):
                 yield TrackList()
                 yield Static(id="release-groups")
                 yield LoadingStatus(id="release-status", markup=False)
-                yield PlayingRows(id="artist-releases")
+                yield PagedOptionList(id="artist-releases")
                 yield Static(
                     "[Esc] Back to Search", id="detail-shortcuts", markup=False
                 )
@@ -126,8 +122,6 @@ class Search(Vertical):
             return self.has_class("browse-tracks") and bool(
                 self._context_uri and self._context_uri.startswith("spotify:playlist:")
             )
-        if action == "more_tracks":
-            return self.has_class("browse-artist") or self._track_page_failed
         return True
 
     def action_category(self, category: str) -> None:
@@ -359,7 +353,7 @@ class Search(Vertical):
             if self._loading_releases:
                 status = self.query_one("#release-status", LoadingStatus)
                 status.stop_loading()
-                status.update("More releases available. Press m to load.")
+                status.update("")
             self._loading_releases = False
             self.workers.cancel_group(self, "artist-releases")
         self._show_detail(result, category)
@@ -419,7 +413,7 @@ class Search(Vertical):
             )
             self._finish_detail_focus()
         else:
-            self.action_more_tracks()
+            self._request_tracks()
         self.post_message(self.ContentChanged())
 
     def focus_target(self) -> OptionList:
@@ -475,7 +469,7 @@ class Search(Vertical):
         self._show_metadata(artist, SearchCategory.ARTIST)
         self.add_class("browse-artist")
         self.query_one("#detail-shortcuts", Static).update(
-            "[↑/↓] Select  [Enter] Open  [m] More/Retry  [Esc] Back"
+            "[↑/↓] Select  [Enter] Open  [Esc] Back"
         )
         self.post_message(self.ContentChanged())
 
@@ -491,6 +485,7 @@ class Search(Vertical):
         self._releases.clear()
         self._release_uris.clear()
         self._release_offset = 0
+        self._release_page_failed = False
         self._loading_releases = False
         rows = self.query_one("#artist-releases", OptionList)
         if self.screen.focused is rows:
@@ -526,6 +521,7 @@ class Search(Vertical):
         ):
             return
         self._loading_releases = True
+        self._release_page_failed = False
         self._load_releases(
             self._artist.uri, self._release_group, self._release_offset, self._detail_id
         )
@@ -540,11 +536,12 @@ class Search(Vertical):
                 page = await self.artist_releases(uri, group, offset)
         except SpotifyError as error:
             if detail_id == self._detail_id:
+                self._release_page_failed = True
                 message = str(error)
                 if isinstance(error, SignInRequired):
                     self.playback.needs_sign_in = True
                     message += " Return to Now Playing and press r to authorize."
-                status.update(message)
+                status.update(f"{message} [r] Retry")
                 self._finish_detail_focus()
             return
         finally:
@@ -564,18 +561,15 @@ class Search(Vertical):
             options.append(Option(Text(f"  {release.name}{year}")))
         rows = self.query_one("#artist-releases", OptionList)
         rows.add_options(options)
-        if page.next_offset is not None:
-            status.update("More releases available. Press m to load.")
-        else:
-            status.update("" if self._releases else f"No {group.label.lower()} found.")
+        if not options and page.next_offset is not None:
+            self._request_releases()
+            return
+        status.update("" if self._releases else f"No {group.label.lower()} found.")
         if self._releases and rows.highlighted is None:
             rows.highlighted = 0
         self._finish_detail_focus(rows if self._releases else None)
 
-    def action_more_tracks(self) -> None:
-        if self.has_class("browse-artist"):
-            self._request_releases()
-            return
+    def _request_tracks(self) -> None:
         if (
             self._loading_tracks
             or self._next_offset is None
@@ -589,17 +583,29 @@ class Search(Vertical):
 
     def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
         if (
-            self.display
-            and self.app.screen_stack[-1:] == [self.screen]
-            and self.has_class("browse-tracks")
-            and not self._track_page_failed
-            and event.loaded_count == self.query_one(TrackList).option_count
+            not self.display
+            or self.app.screen_stack[-1:] != [self.screen]
+            or event.loaded_count != event.rows.option_count
         ):
-            self.action_more_tracks()
+            return
+        if (
+            self.has_class("browse-tracks")
+            and event.rows.id == "detail-tracks"
+            and not self._track_page_failed
+        ):
+            self._request_tracks()
+        elif (
+            self.has_class("browse-artist")
+            and event.rows.id == "artist-releases"
+            and not self._release_page_failed
+        ):
+            self._request_releases()
 
-    def more_or_retry(self) -> None:
-        if self.has_class("browse-artist") or self._track_page_failed:
-            self.action_more_tracks()
+    def retry_detail_page(self) -> None:
+        if self.has_class("browse-artist") and self._release_page_failed:
+            self._request_releases()
+        elif self.has_class("browse-tracks") and self._track_page_failed:
+            self._request_tracks()
 
     def opened_album(self) -> SearchResult | None:
         if (
@@ -656,7 +662,7 @@ class Search(Vertical):
         if not rows.tracks and self._next_offset is None:
             self.query_one("#detail-status", LoadingStatus).update("No tracks found.")
         elif not any(track.result.uri for track in rows.tracks):
-            self.action_more_tracks()
+            self._request_tracks()
 
     def refresh_open_playlist(self, uri: str) -> None:
         if (
@@ -670,7 +676,7 @@ class Search(Vertical):
         rows = self.query_one(TrackList)
         # Additions append, so existing positions and the selected row stay valid.
         self._next_offset = rows.tracks[-1].position + 1 if rows.tracks else 0
-        self.action_more_tracks()
+        self._request_tracks()
 
     def _begin_detail_focus(self) -> None:
         self.pending_detail_focus = True
@@ -702,7 +708,7 @@ class Search(Vertical):
                 if isinstance(error, SignInRequired):
                     self.playback.needs_sign_in = True
                     message += " Return to Now Playing and press r to authorize."
-                status.update(f"{message} [m] Retry")
+                status.update(f"{message} [r] Retry")
                 self._finish_detail_focus()
             return
         finally:
@@ -732,7 +738,7 @@ class Search(Vertical):
                 )
             self._finish_detail_focus(rows)
         if not page.tracks and page.next_offset is not None:
-            self.action_more_tracks()
+            self._request_tracks()
         elif (
             rows.highlighted is None
             or rows.get_option_at_index(rows.highlighted).disabled

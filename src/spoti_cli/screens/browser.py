@@ -34,7 +34,7 @@ from .now_playing import PLAYBACK_BINDINGS
 from .playlist_picker import PlaylistPicker
 from .remove_track import RemovePlaylist, RemoveTrack
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
-from .track_list import PlayingRows, TrackList, TrackOption
+from .track_list import PagedOptionList, PlayingRows, TrackList, TrackOption
 
 SECTIONS = ("sidebar-search", "sidebar-library", "sidebar-playlists", "browser-content")
 SIDEBAR_TARGETS = ("search-query", "browser-sections", "list-playlist")
@@ -47,11 +47,9 @@ class Browser(Screen[None]):
         Binding("escape", "back", "Back"),
         Binding("tab", "cycle_section(1)", "Next section", priority=True),
         Binding("shift+tab", "cycle_section(-1)", "Previous section", priority=True),
-        Binding("f6", "focus_pane", "Switch pane"),
         Binding("slash", "focus_search", "Search"),
         Binding("L", "library", "Library"),
         Binding("r", "connect", "Connect/Retry"),
-        Binding("m", "more", "More / Retry"),
         Binding("x", "context_menu", "Item actions"),
         Binding("a", "add_to_playlist", "Add to playlist / Albums"),
         Binding("P", "play_playlist", "Play playlist"),
@@ -87,7 +85,6 @@ class Browser(Screen[None]):
         self._detail_from: SearchCategory | None = None
         self._pending_library_focus: SearchCategory | None = None
         self._return_to_search = False
-        self._sidebar_focus = "search-query"
         self._query_timer: Timer | None = None
         self._progress: tuple[float, float] | None = None
         self._playing_uri: str | None = None
@@ -137,7 +134,7 @@ class Browser(Screen[None]):
                 )
                 yield Static("— / —", id="browser-time")
             yield Static(
-                "[Ctrl+G] Player  [Tab] Focus  [F6] Pane  [x] Actions  [a] Add  [m] More  [Esc] Back",
+                "[Ctrl+G] Player  [Tab] Focus  [x] Actions  [a] Add  [Esc] Back",
                 id="browser-keys",
                 markup=False,
             )
@@ -152,7 +149,7 @@ class Browser(Screen[None]):
         self.set_interval(PROGRESS_INTERVAL, self._sync_player)
         self.set_interval(5, self._poll_playback)
         if self.library.saved_items is not None:
-            self.library.action_more(SearchCategory.PLAYLIST)
+            self.library.request_page(SearchCategory.PLAYLIST)
 
     def on_screen_resume(self) -> None:
         self._highlight_focus()
@@ -305,20 +302,10 @@ class Browser(Screen[None]):
     def _can_switch_search_category(self) -> bool:
         return self._mode == "search" and not isinstance(self.focused, Input)
 
-    def action_more(self) -> None:
-        if (
-            self.search.display
-            and self.search.has_class("browse-tracks")
-            and self.search.check_action("more_tracks", ())
-            and self._content_target() is None
-        ):
-            self.search.more_or_retry()
-        elif self.focused is self.library.playlist_rows:
-            self.library.action_more(SearchCategory.PLAYLIST)
-        elif self._mode == "library":
-            self.library.more_or_retry()
-        elif self.search.has_class("show-detail"):
-            self.search.more_or_retry()
+    def on_paged_option_list_near_end(self, event: PagedOptionList.NearEnd) -> None:
+        rows = self.library.playlist_rows
+        if event.rows is rows and event.loaded_count == rows.option_count:
+            self.library.request_next_page(SearchCategory.PLAYLIST)
 
     def action_back(self) -> None:
         if self._cancel_query():
@@ -470,14 +457,6 @@ class Browser(Screen[None]):
         for step in (1, 2):
             if self._focus_section((current + direction * step) % len(SECTIONS)):
                 break
-
-    def action_focus_pane(self) -> None:
-        current = self._section_of(self.focused)
-        if current is not None and current < len(SIDEBAR_TARGETS):
-            self._sidebar_focus = SIDEBAR_TARGETS[current]
-            self._focus_section(3)
-        else:
-            self._focus_section(SIDEBAR_TARGETS.index(self._sidebar_focus))
 
     def on_click(self, event: Click) -> None:
         if self._detail_header_available() and event.widget is not None:
@@ -1007,6 +986,13 @@ class Browser(Screen[None]):
     async def action_connect(self) -> None:
         await self.playback.refresh(interactive=True)
         self._sync_player()
+        if not self.playback.needs_sign_in:
+            if self.focused is self.library.playlist_rows:
+                self.library.retry_page(SearchCategory.PLAYLIST)
+            elif self._mode == "library":
+                self.library.retry_page(self.library.category)
+            elif self.search.display:
+                self.search.retry_detail_page()
 
     @work
     async def _poll_playback(self) -> None:

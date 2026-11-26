@@ -231,7 +231,7 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
                 assert tabs.active == category
                 assert query.value == "relay"
                 assert str(results.get_option_at_index(0).prompt) == row
-                await pilot.press("f6", "enter")
+                await pilot.press("tab", "tab", "enter")
                 assert screen.search.has_class("show-detail")
                 assert metadata in str(detail.render())
                 assert mini.region.height > 0
