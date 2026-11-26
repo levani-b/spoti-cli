@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 from PIL import Image
+from rich.color import Color
 from textual.widgets import ProgressBar, Static
 
 from spoti_cli import playback as playback_module
@@ -564,6 +565,8 @@ async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
         if name == "first" and requests == ["first"]:
             started.set()
             await release.wait()
+        if name == "timeout":
+            raise httpx.ReadTimeout("Artwork request timed out", request=request)
         return httpx.Response(200, content=images.get(name, b"invalid image"))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
@@ -592,6 +595,13 @@ async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
             assert not artwork.is_loading
             cover = artwork.render()
             assert str(cover).splitlines() == ["▀" * 28] * 14
+            colors = {
+                segment.style.color
+                for y in range(artwork.size.height)
+                for segment in artwork.render_line(y)
+                if "▀" in segment.text
+            }
+            assert colors == {Color.parse("#0000ff")}
             assert artwork.size.height == section_height
             await pilot.resize_terminal(20, 30)
             narrow_width = artwork.content_size.width // 2 * 2
@@ -608,13 +618,13 @@ async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
             assert artwork.render() is cover
             assert requests == ["first", "second"]
 
-            album = "invalid"
-            await refresh()
-            assert not artwork.is_loading
-            assert str(artwork.render()) != str(cover)
-            assert artwork.size.height == section_height
+            for album in ("invalid", "timeout"):
+                await refresh()
+                assert not artwork.is_loading
+                assert str(artwork.render()) != str(cover)
+                assert artwork.size.height == section_height
 
             album = "second"
             await refresh()
             assert str(artwork.render()) == str(cover)
-            assert requests == ["first", "second", "invalid"]
+            assert requests == ["first", "second", "invalid", "timeout"]

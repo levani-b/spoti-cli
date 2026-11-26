@@ -93,3 +93,46 @@ async def test_browser_first_keeps_browsing_and_player_in_sync() -> None:
             assert str(title.render()) == "—"
             assert str(status.render()) == "No active playback"
             assert progress.progress == 0
+
+
+async def test_live_play_pause_and_idle_indicators_match_across_screens() -> None:
+    track = Track("Song", "Artist", 120, "spotify:track:song")
+    snapshot = PlaybackSnapshot(track, 15, False)
+    commands = []
+
+    async def fetch():
+        return snapshot
+
+    async def send(command, value):
+        nonlocal snapshot
+        commands.append(command)
+        snapshot = PlaybackSnapshot(track, 15, command is PlaybackCommand.PLAY)
+
+    app = SpotiApp(LivePlayback(fetch, send=send))
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        browser = app.screen
+        mini_player = browser.query_one("#mini-player", Static)
+        assert str(mini_player.render()) == "▶ Paused · Song — Artist"
+        await pilot.press("tab", "p")
+        await app.workers.wait_for_complete()
+        assert commands == [PlaybackCommand.PLAY]
+        assert app.screen is browser
+        assert str(mini_player.render()) == "Ⅱ Playing · Song — Artist"
+
+        await pilot.press("ctrl+g")
+        status = app.screen.query_one("#playback-status", Static)
+        assert str(status.render()) == "Ⅱ Playing"
+        await pilot.press("p")
+        await app.workers.wait_for_complete()
+        assert commands == [PlaybackCommand.PLAY, PlaybackCommand.PAUSE]
+        assert str(status.render()) == "▶ Paused"
+        await pilot.press("ctrl+g")
+        assert str(mini_player.render()) == "▶ Paused · Song — Artist"
+
+        snapshot = None
+        await pilot.press("r")
+        await app.workers.wait_for_complete()
+        assert str(mini_player.render()) == "No active playback"
+        await pilot.press("ctrl+g")
+        assert str(status.render()) == "No active playback"

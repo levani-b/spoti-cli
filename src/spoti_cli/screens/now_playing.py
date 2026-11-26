@@ -104,6 +104,10 @@ class NowPlaying(Screen[None]):
             self._request_refresh()
             self.set_interval(5, self._request_refresh)
 
+    def on_screen_resume(self) -> None:
+        if self.is_mounted:
+            self.refresh_playback()
+
     def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
         if action in ("toggle_playback", "send_playback"):
             if isinstance(self.playback, FakePlayback):

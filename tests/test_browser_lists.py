@@ -141,6 +141,8 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
             and segment.style.color == PLAYING_STYLE.color
             for segment in first
         )
+        await pilot.press("m")
+        assert offsets == [0]
         rows.scroll_end(animate=False)
         await asyncio.wait_for(started.wait(), timeout=2)
         await pilot.press("end")
@@ -397,3 +399,96 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
             left = columns.content_region.x + separator.index("─")
             right = columns.content_region.x + separator.rindex("─")
             assert left - content.region.x == content.region.right - 1 - right == 2
+
+
+@pytest.mark.parametrize(
+    ("keys", "opens_album", "row_id", "header_id"),
+    [
+        (("x", "enter"), False, "search-results", "search-track-columns"),
+        (("tab", "enter"), False, "list-track", "liked-columns"),
+        (("tab", "end", "enter"), False, "list-recent", "recent-columns"),
+        (("tab", "tab", "enter"), False, "detail-tracks", "track-columns"),
+        (("tab", "down", "enter"), True, "detail-tracks", "track-columns"),
+    ],
+    ids=("search", "liked", "recent", "playlist", "album"),
+)
+async def test_track_table_contract_across_browser_views(
+    keys, opens_album, row_id, header_id
+) -> None:
+    tracks = [
+        SearchResult(
+            "Same song", "Test artist", f"spotify:track:{i}", duration_ms=61000
+        )
+        for i in range(1, 11)
+    ]
+
+    async def fetch():
+        track = Track("Same song", "Test artist", 61, tracks[1].uri)
+        return PlaybackSnapshot(track, 0, False)
+
+    async def search(query, category):
+        assert (query, category) == ("x", SearchCategory.TRACK)
+        return tracks
+
+    async def saved(category, offset):
+        assert offset == 0
+        if category is SearchCategory.PLAYLIST:
+            return LibraryPage([SearchResult("Mix", uri="spotify:playlist:mix")], None)
+        if category is SearchCategory.ALBUM:
+            return LibraryPage([SearchResult("Album", uri="spotify:album:album")], None)
+        return LibraryPage(tracks, None)
+
+    async def browse(uri, offset):
+        assert (uri, offset) == (
+            "spotify:album:album" if opens_album else "spotify:playlist:mix",
+            0,
+        )
+        return TrackPage(
+            [ContextTrack(i, item, item.duration_ms) for i, item in enumerate(tracks)],
+            None,
+        )
+
+    app = SpotiApp(LivePlayback(fetch), search, browse, saved_items=saved)
+    async with app.run_test(size=(90, 30)) as pilot:
+        await app.workers.wait_for_complete()
+        await pilot.press(*keys)
+        await app.workers.wait_for_complete()
+        if opens_album:
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+
+        browser = app.screen
+        rows = browser.query_one(f"#{row_id}", OptionList)
+        columns = browser.query_one(f"#{header_id}", Static)
+        panel = browser.query_one("#browser-content")
+        assert rows.has_focus
+        for width in (90, 45):
+            await pilot.resize_terminal(width, 32)
+            header = columns.render_line(0).text
+            line = columns.render_line(1).text
+            assert columns.region.bottom == rows.region.y
+            assert header.split() == ["#", "Song", "Artist", "Length"]
+            assert line.strip() == "─" * (panel.region.width - 4)
+            assert columns.content_region.x + line.index("─") == panel.region.x + 2
+            assert columns.content_region.x + line.rindex("─") == panel.region.right - 3
+
+            first = rows.render_line(0)
+            playing = rows.render_line(1)
+            song_column = header.index("Song")
+            assert first.text[0] == ">"
+            assert first.text[1:song_column].strip() == "1."
+            assert playing.text[0] == " "
+            assert len(playing.text[1:song_column].strip()) == 3
+            assert playing.text.index("Same song") == song_column
+            artist_column = header.index("Artist")
+            assert playing.text[artist_column:].startswith("Test")
+            assert playing.text.index("1:01") + 4 == header.index("Length") + 6
+            assert any(
+                segment.text.startswith("Same song")
+                and segment.style.color == PLAYING_STYLE.color
+                for segment in playing
+            )
+
+        await pilot.press("end")
+        last = rows.render_line(9 - rows.scroll_offset.y).text
+        assert last[0] == ">" and last[1:song_column].strip() == "10."
