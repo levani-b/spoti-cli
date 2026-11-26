@@ -12,6 +12,7 @@ from textual.widgets import ProgressBar, Static
 
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback, PlaybackCommand
+from spoti_cli.screens.shortcut_help import ShortcutHelp
 from spoti_cli.spotify import auth as auth_module
 from spoti_cli.spotify.auth import REDIRECT_URI, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import PLAYER_URL, SpotifyClient
@@ -417,8 +418,29 @@ async def test_extended_playback_keyboard_controls(tmp_path) -> None:
             hints = str(app.screen.query_one("#shortcuts", Static).render())
             assert "[Ctrl+G] Browser" in hints
             assert all(
-                label not in hints for label in ("Search", "Library", "Volume", "Seek")
+                label not in hints
+                for label in (
+                    "Search",
+                    "Library",
+                    "Volume",
+                    "Seek",
+                    "Restart",
+                    "Shuffle",
+                    "Repeat",
+                    "Connect",
+                )
             )
+            await pilot.press("question_mark")
+            assert isinstance(app.screen, ShortcutHelp)
+            help_text = app.screen.contents.plain
+            for shortcut in (
+                "s  Restart",
+                "Shift+S  Shuffle",
+                "Shift+R  Repeat",
+                "r  Connect/Retry",
+            ):
+                assert shortcut in help_text
+            await pilot.press("escape")
             await pilot.press("/", "L", "+", "-", "h", "l")
             assert app.screen.query_one("#playback-modes", Static) is modes
             assert not commands

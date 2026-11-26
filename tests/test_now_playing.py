@@ -20,7 +20,13 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
 
         assert str(header.render()) == "spoti-cli"
         assert not artwork.query("#artwork-label")
-        assert str(shortcuts.render()) == "[p] Play/Pause   [q] Quit   [?] Help"
+        full_footer = (
+            "[p] Play/Pause    [n] Next    [b] Previous\n"
+            "[Ctrl+G] Browser    [?] Help    [q] Quit"
+        )
+        assert str(shortcuts.render()) == full_footer
+        assert shortcuts.size.height == 2
+        assert shortcuts.styles.text_align == "center"
         assert player.styles.border_top[0] == "double"
         for section in (header, artwork, track_info):
             assert section.styles.border_bottom[0] == "double"
@@ -39,6 +45,11 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
         await pilot.resize_terminal(30, 14)
         assert pixels.display
         assert pixels.size.height == 3
+        assert shortcuts.size.height == 2
+        assert str(shortcuts.render()).splitlines() == [
+            "[p] Play/Pause [n] [b]",
+            "[Ctrl+G] [?] [q]",
+        ]
         assert player.region.width <= screen.size.width
 
         await pilot.resize_terminal(10, 24)
@@ -47,10 +58,14 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
         assert narrow_lines
         assert max(map(len, narrow_lines)) <= pixels.size.width
         assert len(narrow_lines) < len(original.splitlines())
+        footer_lines = str(shortcuts.render()).splitlines()
+        assert shortcuts.size.height == len(footer_lines) == 2
+        assert all(len(line) <= shortcuts.content_size.width for line in footer_lines)
 
         await pilot.resize_terminal(80, 24)
         assert pixels.display
         assert str(pixels.render()) == original
+        assert str(shortcuts.render()) == full_footer
 
 
 def test_placeholder_cache_reuses_rendering_at_the_same_width() -> None:

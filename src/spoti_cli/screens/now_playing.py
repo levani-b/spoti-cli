@@ -21,6 +21,30 @@ PLAYBACK_BINDINGS = [
 ]
 
 
+class ShortcutFooter(Static):
+    ROWS = (
+        ("[p] Play/Pause", "[n] Next", "[b] Previous"),
+        ("[Ctrl+G] Browser", "[?] Help", "[q] Quit"),
+    )
+
+    def on_resize(self, event: Resize) -> None:
+        width = self.content_size.width
+        layouts = (
+            tuple("    ".join(row) for row in self.ROWS),
+            tuple(" ".join(row) for row in self.ROWS),
+            ("[p] Play/Pause [n] [b]", "[Ctrl+G] [?] [q]"),
+            ("[p] [n] [b]", "^G [?] [q]"),
+            ("p n b", "^G ? q"),
+            ("pnb", "^G?q"),
+            ("pnb", "G?q"),
+            ("p", "?"),
+        )
+        for rows in layouts:
+            if all(len(row) <= width for row in rows):
+                self.update("\n".join(rows))
+                break
+
+
 class NowPlaying(Screen[None]):
     BINDINGS = [
         *PLAYBACK_BINDINGS,
@@ -66,16 +90,7 @@ class NowPlaying(Screen[None]):
                 yield Static(id="playback-time")
                 if isinstance(self.playback, LivePlayback):
                     yield Static(id="playback-modes")
-            shortcuts = (
-                "[p] Play/Pause   [q] Quit   [?] Help"
-                if isinstance(self.playback, FakePlayback)
-                else (
-                    "[p] Play/Pause   [n] Next   [b] Previous\n"
-                    "[s] Restart   [S] Shuffle   [R] Repeat\n"
-                    "[Ctrl+G] Browser   [r] Connect   [q] Quit   [?] Help"
-                )
-            )
-            yield Static(shortcuts, id="shortcuts", markup=False)
+            yield ShortcutFooter(id="shortcuts", markup=False)
 
     def on_resize(self, event: Resize) -> None:
         for artwork in self.query(AlbumArtwork):
