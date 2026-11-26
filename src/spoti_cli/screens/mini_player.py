@@ -26,7 +26,7 @@ class MiniPlayer(Static):
     def sync(self) -> None:
         track = self.playback.track
         if track:
-            status = "▶ Playing" if self.playback.is_playing else "Ⅱ Paused"
+            status = "Ⅱ Playing" if self.playback.is_playing else "▶ Paused"
             label = f"{status} · {track.title} — {track.artist}"
         else:
             label = self.playback.message or "No active playback"

@@ -86,7 +86,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         assert content.region.width > sidebar.region.width
         assert (
             str(browser.query_one("#mini-player", Static).render())
-            == "Ⅱ Paused · Current song — Current artist"
+            == "▶ Paused · Current song — Current artist"
         )
         assert browser.query_one("#browser-progress", ProgressBar).progress == 40
 

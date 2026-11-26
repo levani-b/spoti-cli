@@ -192,7 +192,7 @@ class NowPlaying(Screen[None]):
             self._show_playback_modes()
         status = "No active playback"
         if track:
-            status = "▶ Playing" if self.playback.is_playing else "Ⅱ Paused"
+            status = "Ⅱ Playing" if self.playback.is_playing else "▶ Paused"
         if isinstance(self.playback, LivePlayback) and self.playback.message:
             message = self.playback.message
             status = f"{status} (last known) · {message}" if track else message
