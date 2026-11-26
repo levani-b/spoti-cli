@@ -5,6 +5,11 @@ NowPlaying, Browser {
     color: ansi_default;
 }
 
+NowPlaying {
+    align: left top;
+    padding-left: 2;
+}
+
 #player {
     width: 100%;
     max-width: 54;
