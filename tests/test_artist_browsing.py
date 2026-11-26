@@ -86,7 +86,7 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
         )
         async with app.run_test(size=(60, 20)) as pilot:
             await app.workers.wait_for_complete()
-            await pilot.press("ctrl+g", "tab", "2")
+            await pilot.press("tab", "2")
             await app.workers.wait_for_complete()
             screen = app.screen
             query = screen.query_one(Input)

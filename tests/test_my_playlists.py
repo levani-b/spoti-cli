@@ -96,7 +96,7 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
         )
         async with app.run_test(size=(65, 22)) as pilot:
             await app.workers.wait_for_complete()
-            await pilot.press("ctrl+g", "tab", "enter")
+            await pilot.press("tab", "enter")
             await app.workers.wait_for_complete()
             await pilot.press("tab")
             assert app.screen.focused is app.screen.query_one("#list-playlist")
@@ -176,7 +176,7 @@ async def test_playlist_list_permission_failure_and_retry(tmp_path) -> None:
         store.save(Tokens("new", "refresh", time() + 3600, SCOPE))
         app = SpotiApp(LivePlayback(), saved_items=client.get_saved_items)
         async with app.run_test() as pilot:
-            await pilot.press("ctrl+g", "tab", "enter")
+            await pilot.press("tab", "enter")
             await app.workers.wait_for_complete()
             await pilot.press("tab")
             assert app.screen.focused is app.screen.query_one("#list-playlist")

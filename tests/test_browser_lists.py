@@ -37,7 +37,7 @@ async def test_sidebar_truncation_and_scroll_persist_when_changing_focus() -> No
 
     app = SpotiApp(LivePlayback(), saved_items=saved)
     async with app.run_test(size=(80, 23)) as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         await app.workers.wait_for_complete()
         rows = app.screen.query_one("#list-playlist", OptionList)
         rows.focus()
@@ -102,7 +102,7 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
     app = SpotiApp(LivePlayback(fetch), context_tracks=tracks, saved_items=saved)
     async with app.run_test(size=(90, 23)) as pilot:
         await app.workers.wait_for_complete()
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         await app.workers.wait_for_complete()
         app.screen.query_one("#list-playlist", OptionList).focus()
         await pilot.press("enter")
@@ -142,7 +142,8 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         assert rows.scroll_offset.y == y
         assert header.region.y == header_region.y
         current = "19"
-        await app.screen._poll_playback().wait()
+        app.screen_stack[-2]._request_refresh()
+        await app.workers.wait_for_complete()
         selected = rows.render_line(19 - rows.scroll_offset.y)
         assert selected.text.startswith("> Song 19")
         assert any(
@@ -209,7 +210,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             saved_items=client.get_saved_items,
         )
         async with app.run_test() as pilot:
-            await pilot.press("ctrl+g")
+            await pilot.pause()
             await app.workers.wait_for_complete()
             app.screen.query_one("#browser-sections", OptionList).focus()
             await pilot.press("end", "enter")

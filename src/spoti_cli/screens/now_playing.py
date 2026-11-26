@@ -133,11 +133,7 @@ class NowPlaying(Screen[None]):
         self.app.open_browser()
 
     def _request_refresh(self, interactive: bool = False) -> None:
-        if (
-            isinstance(self.playback, LivePlayback)
-            and not self._refreshing
-            and self.app.screen is self
-        ):
+        if isinstance(self.playback, LivePlayback) and not self._refreshing:
             self._refreshing = True
             self._fetch_playback(self.playback, interactive)
 
@@ -157,6 +153,7 @@ class NowPlaying(Screen[None]):
             else:
                 await playback.command(command)
             self.refresh_playback()
+            self.app.sync_browser_playback()
         finally:
             if command is None:
                 self._refreshing = False
@@ -176,8 +173,6 @@ class NowPlaying(Screen[None]):
         )
 
     def refresh_playback(self) -> None:
-        if self.app.screen is not self:
-            return
         track = self.playback.track
         if (
             isinstance(self.playback, LivePlayback)
@@ -195,7 +190,9 @@ class NowPlaying(Screen[None]):
             self._shown_position = -1.0
             self._shown_seconds = -1
             self._show_playback_modes()
-        status = "▶ Playing" if self.playback.is_playing else "Ⅱ Paused"
+        status = "No active playback"
+        if track:
+            status = "▶ Playing" if self.playback.is_playing else "Ⅱ Paused"
         if isinstance(self.playback, LivePlayback) and self.playback.message:
             message = self.playback.message
             status = f"{status} (last known) · {message}" if track else message

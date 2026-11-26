@@ -52,7 +52,7 @@ async def test_browser_help_preserves_focus_scroll_and_search_work() -> None:
 
     app = SpotiApp(LivePlayback(send=send), search, saved_items=saved)
     async with app.run_test(size=(75, 22)) as pilot:
-        await pilot.press("ctrl+g", "question_mark")
+        await pilot.press("question_mark")
         browser = app.screen
         query = browser.query_one(Input)
         assert query.has_focus and query.value == "?"

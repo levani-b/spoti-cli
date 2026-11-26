@@ -69,9 +69,6 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
     app = SpotiApp(LivePlayback(fetch, send=send), saved_items=saved)
     async with app.run_test(size=(78, 23)) as pilot:
         await app.workers.wait_for_complete()
-        assert isinstance(app.screen, NowPlaying)
-        await pilot.press("ctrl+g")
-        await app.workers.wait_for_complete()
         browser = app.screen
         assert isinstance(browser, Browser)
         sidebar = browser.query_one("#browser-sidebar")
@@ -161,7 +158,7 @@ async def test_browser_live_search_loading_empty_error_and_back() -> None:
 
     app = SpotiApp(LivePlayback(), search, saved_items=saved)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         browser = app.screen
         query = browser.query_one(Input)
         assert browser.focused is query
@@ -236,7 +233,7 @@ async def test_browser_cycles_sections_and_preserves_focus_during_search() -> No
 
     app = SpotiApp(LivePlayback(send=send), search, saved_items=saved)
     async with app.run_test(size=(100, 30)) as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         await app.workers.wait_for_complete()
         browser = app.screen
         query = browser.query_one("#search-query", Input)
@@ -299,7 +296,7 @@ async def test_empty_search_notifies_and_leaves_open_content_alone() -> None:
 
     app = SpotiApp(LivePlayback(), search)
     async with app.run_test(notifications=True) as pilot:
-        await pilot.press("ctrl+g", "enter")
+        await pilot.press("enter")
         browser = app.screen
         field = browser.query_one(Input)
         assert browser.focused is field
@@ -341,7 +338,7 @@ async def test_category_reload_holds_focus_until_user_moves() -> None:
 
     app = SpotiApp(LivePlayback(), search)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         browser = app.screen
         field = browser.query_one(Input)
         field.value = "term"
@@ -420,7 +417,7 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
 
     app = SpotiApp(LivePlayback(fetch), search, context, saved_items=saved)
     async with app.run_test(size=(100, 30)) as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         await app.workers.wait_for_complete()
         browser = app.screen
         sidebar = browser.query_one("#list-playlist", SidebarRows)

@@ -108,7 +108,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
         )
         async with app.run_test(size=(60, 20)) as pilot:
             await app.workers.wait_for_complete()
-            await pilot.press("ctrl+g", "tab", "enter")
+            await pilot.press("tab", "enter")
             await app.workers.wait_for_complete()
             library = app.screen
             assert isinstance(library, Browser)
@@ -213,7 +213,7 @@ async def test_library_permission_error_refresh_and_empty_states(
             LivePlayback(fetch, auth.sign_in), saved_items=client.get_saved_items
         )
         async with app.run_test() as pilot:
-            await pilot.press("ctrl+g", "tab", "enter")
+            await pilot.press("tab", "enter")
             await app.workers.wait_for_complete()
             status = app.screen.query_one("#status-track", Static)
             assert "then r to authorize" in str(status.render())
@@ -271,7 +271,7 @@ async def test_open_context_once_then_down(
 
     app = SpotiApp(LivePlayback(), context_tracks=load_tracks, saved_items=saved_items)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         await app.workers.wait_for_complete()
         browser = app.screen
         assert isinstance(browser, Browser)
@@ -350,7 +350,7 @@ async def test_open_library_list_once_then_down(
 
     app = SpotiApp(LivePlayback(), saved_items=saved_items)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g", "tab", selection, "enter")
+        await pilot.press("tab", selection, "enter")
         await asyncio.wait_for(started.wait(), 2)
         browser = app.screen
         assert isinstance(browser, Browser)

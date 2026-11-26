@@ -134,6 +134,7 @@ async def test_progress_reconciles_seek_and_track_change() -> None:
 
     app = SpotiApp(LivePlayback(fetch))
     async with app.run_test() as pilot:
+        await pilot.press("ctrl+g")
         await app.workers.wait_for_complete()
         progress = app.screen.query_one("#progress", ProgressBar)
         assert progress.progress == 60

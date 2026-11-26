@@ -78,7 +78,7 @@ def make_app(tmp_path, http, saved, *, scopes=SCOPE):
 
 
 async def open_track_rows(app, pilot, source):
-    await pilot.press("ctrl+g")
+    await pilot.pause()
     await app.workers.wait_for_complete()
     browser = app.screen
     assert isinstance(browser, Browser)
@@ -242,7 +242,7 @@ async def test_like_failure_and_input_receives_f(tmp_path, missing_scope):
 
 
 async def open_album_source(app, pilot, source):
-    await pilot.press("ctrl+g")
+    await pilot.pause()
     browser = app.screen
     if source == "library":
         await pilot.press("tab", "down", "enter")

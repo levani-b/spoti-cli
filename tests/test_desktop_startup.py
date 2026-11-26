@@ -169,7 +169,7 @@ async def test_textual_navigation_works_while_startup_waits(monkeypatch) -> None
     monkeypatch.setattr(app, "notify", notice)
     async with app.run_test() as pilot:
         await asyncio.wait_for(entered.wait(), timeout=1)
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         assert isinstance(app.screen, Browser)
         release.set()
         await app.workers.wait_for_complete()

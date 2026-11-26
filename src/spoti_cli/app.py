@@ -71,6 +71,8 @@ class SpotiApp(App[None]):
                 "browser",
             )
         self.push_screen(NowPlaying(self.playback, self.artwork_http))
+        if isinstance(self.playback, LivePlayback):
+            self.open_browser()
         if self.desktop_startup is not None:
             self._start_desktop(self.desktop_startup)
 
@@ -102,7 +104,11 @@ class SpotiApp(App[None]):
     def open_browser(self) -> None:
         browser = self.get_screen("browser", Browser)
         self.push_screen(browser)
-        browser.call_after_refresh(browser.open)
+        browser.call_after_refresh(browser.sync_playback)
+
+    def sync_browser_playback(self) -> None:
+        if isinstance(self.screen, Browser) and self.screen.is_mounted:
+            self.screen.sync_playback()
 
 
 def main() -> None:

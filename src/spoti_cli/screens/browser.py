@@ -143,9 +143,8 @@ class Browser(Screen[None]):
         self.library.display = False
         self.watch(self, "focused", self._highlight_focus, init=False)
         self.query_one("#search-query", Input).focus()
-        self._sync_player()
-        self.set_interval(PROGRESS_INTERVAL, self._sync_player)
-        self.set_interval(5, self._poll_playback)
+        self.sync_playback()
+        self.set_interval(PROGRESS_INTERVAL, self.sync_playback)
         if self.library.saved_items is not None:
             self.library.request_page(SearchCategory.PLAYLIST)
 
@@ -163,9 +162,6 @@ class Browser(Screen[None]):
 
     def on_resize(self, event: Resize) -> None:
         self.set_class(event.size.width < 48, "narrow")
-
-    def open(self) -> None:
-        self._sync_player()
 
     def _cancel_query(self) -> bool:
         if self._query_timer is None:
@@ -738,7 +734,7 @@ class Browser(Screen[None]):
     async def _context_play(self, target: str | ContextPlayback) -> None:
         if not await self.playback.play_track(target) and self.playback.message:
             self.notify(self.playback.message, severity="warning", markup=False)
-        self._sync_player()
+        self.sync_playback()
 
     def _selected_save_uri(self) -> str | None:
         if (uri := self._selected_track()) is not None:
@@ -978,12 +974,12 @@ class Browser(Screen[None]):
             and self.app.screen_stack[-1:] == [self]
         ):
             self.notify(self.playback.message, severity="warning")
-        self._sync_player()
+        self.sync_playback()
 
     @work
     async def action_connect(self) -> None:
         await self.playback.refresh(interactive=True)
-        self._sync_player()
+        self.sync_playback()
         if not self.playback.needs_sign_in:
             if self.focused is self.library.playlist_rows:
                 self.library.retry_page(SearchCategory.PLAYLIST)
@@ -992,13 +988,7 @@ class Browser(Screen[None]):
             elif self.search.display:
                 self.search.retry_detail_page()
 
-    @work
-    async def _poll_playback(self) -> None:
-        if self.app.screen_stack[-1:] == [self]:
-            await self.playback.refresh()
-            self._sync_player()
-
-    def _sync_player(self) -> None:
+    def sync_playback(self) -> None:
         if self.app.screen_stack[-1:] != [self]:
             return
         self.query_one(MiniPlayer).sync()

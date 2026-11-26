@@ -85,7 +85,7 @@ def browser_app(client, context_tracks=None):
 
 
 async def select_source(app, pilot, source):
-    await pilot.press("ctrl+g")
+    await pilot.pause()
     screen = app.screen
     assert isinstance(screen, Browser)
     await app.workers.wait_for_complete()
@@ -538,7 +538,7 @@ async def test_playlist_removal_checks_edit_access(make_client, collaborator):
 
 
 async def open_create_dialog(app, pilot):
-    await pilot.press("ctrl+g", "tab", "tab", "c")
+    await pilot.press("tab", "tab", "c")
     assert isinstance(app.screen, CreatePlaylist)
     return app.screen
 
@@ -550,7 +550,7 @@ async def test_create_playlist_cancel_and_empty_name(make_client):
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         app = browser_app(make_client(http))
         async with app.run_test() as pilot:
-            await pilot.press("ctrl+g", "c")
+            await pilot.press("c")
             browser = app.screen
             assert isinstance(browser, Browser)
             field = browser.query_one("#search-query", Input)
@@ -732,7 +732,7 @@ async def test_playlist_header_only_uses_profile_name_for_the_owner(
             LivePlayback(), saved_items=client.get_saved_items, playlist_client=client
         )
         async with app.run_test() as pilot:
-            await pilot.press("ctrl+g", "tab", "tab")
+            await pilot.press("tab", "tab")
             await app.workers.wait_for_complete()
             await pilot.press("enter")
             await app.workers.wait_for_complete()
@@ -792,7 +792,7 @@ async def test_removal_shortcuts_distinguish_song_and_playlist(make_client, scen
             playlist_client=client,
         )
         async with app.run_test(notifications=True) as pilot:
-            await pilot.press("ctrl+g", "tab", "tab")
+            await pilot.press("tab", "tab")
             await app.workers.wait_for_complete()
             browser = app.screen
             sidebar = browser.query_one("#list-playlist", OptionList)
@@ -910,7 +910,7 @@ async def test_shift_d_targets_highlighted_sidebar_playlist_and_preserves_open_o
             playlist_client=client,
         )
         async with app.run_test() as pilot:
-            await pilot.press("ctrl+g", "tab", "tab")
+            await pilot.press("tab", "tab")
             await app.workers.wait_for_complete()
             browser = app.screen
             sidebar = browser.query_one("#list-playlist", OptionList)
@@ -994,7 +994,7 @@ async def test_context_menu_matches_selection_and_restores_focus(make_client, so
             likes_client=client,
         )
         async with app.run_test(notifications=True) as pilot:
-            await pilot.press("ctrl+g")
+            await pilot.pause()
             await app.workers.wait_for_complete()
             browser = app.screen
             if source == "playlist":
@@ -1102,7 +1102,7 @@ async def test_album_context_menu_hides_save_without_library_permissions(make_cl
 
         app = SpotiApp(LivePlayback(), saved_items=saved, likes_client=client)
         async with app.run_test() as pilot:
-            await pilot.press("ctrl+g", "tab", "down", "enter")
+            await pilot.press("tab", "down", "enter")
             await app.workers.wait_for_complete()
             await pilot.press("x")
             await app.workers.wait_for_complete()

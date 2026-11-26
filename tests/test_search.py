@@ -72,7 +72,7 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
         app = SpotiApp(playback, client.search)
         async with app.run_test(size=(54, 16)) as pilot:
             await app.workers.wait_for_complete()
-            await pilot.press("ctrl+g")
+            await pilot.pause()
             assert isinstance(app.screen, Browser)
             mini = app.screen.query_one("#mini-player", Static)
             assert "Playing · Current track" in str(mini.render())
@@ -136,7 +136,7 @@ async def test_newer_search_wins_even_if_old_search_returns_after_cancellation()
 
     app = SpotiApp(LivePlayback(), search)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         query = app.screen.query_one(Input)
         results = app.screen.query_one("#search-results", OptionList)
         status = app.screen.query_one("#search-status", LoadingStatus)
@@ -205,7 +205,7 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
         client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
         app = SpotiApp(LivePlayback(), client.search)
         async with app.run_test(size=(54, 16)) as pilot:
-            await pilot.press("ctrl+g")
+            await pilot.pause()
             screen = app.screen
             tabs = screen.query_one(Tabs)
             query = screen.query_one(Input)
@@ -290,7 +290,7 @@ async def test_tab_change_ignores_old_category_results() -> None:
 
     app = SpotiApp(LivePlayback(), search)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         app.screen.query_one(Input).value = "relay"
         await pilot.press("enter")
         await asyncio.wait_for(started.wait(), timeout=1)
@@ -354,7 +354,7 @@ async def test_search_details_restore_origin_selection_and_scroll(
 
     app = SpotiApp(LivePlayback(send=send), search, tracks, releases, saved_items=saved)
     async with app.run_test(size=(90, 22)) as pilot:
-        await pilot.press("ctrl+g")
+        await pilot.pause()
         browser = app.screen
         field = browser.query_one("#search-query", Input)
         field.value = "example"
@@ -488,7 +488,7 @@ async def test_category_keys_keep_submitted_search_results_focused():
 
     app = SpotiApp(LivePlayback(), search, saved_items=saved)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g", *"radiohead", "enter", "2")
+        await pilot.press(*"radiohead", "enter", "2")
         await asyncio.wait_for(artist_started.wait(), 2)
         browser = app.screen
         field = browser.query_one("#search-query", Input)
@@ -536,7 +536,7 @@ async def test_empty_search_category_keeps_category_keys_available():
 
     app = SpotiApp(LivePlayback(), search)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g", *"radiohead", "enter", "2")
+        await pilot.press(*"radiohead", "enter", "2")
         await app.workers.wait_for_complete()
         browser = app.screen
         rows = browser.query_one("#search-results", OptionList)
@@ -588,7 +588,7 @@ async def test_category_keys_leave_search_details_for_requested_results(
 
     app = SpotiApp(LivePlayback(send=send), search, tracks, releases)
     async with app.run_test(size=(90, 22)) as pilot:
-        await pilot.press("ctrl+g", *"Radiohead", "enter", origin_key)
+        await pilot.press(*"Radiohead", "enter", origin_key)
         await app.workers.wait_for_complete()
         browser = app.screen
         rows = browser.query_one("#search-results", OptionList)
@@ -669,7 +669,7 @@ async def test_category_keys_leave_library_and_my_playlist_details_alone(source)
 
     app = SpotiApp(LivePlayback(), search, tracks, saved_items=saved)
     async with app.run_test() as pilot:
-        await pilot.press("ctrl+g", *"query", "enter")
+        await pilot.press(*"query", "enter")
         await app.workers.wait_for_complete()
         await pilot.press("tab", "tab")
         if source is SearchCategory.ALBUM:

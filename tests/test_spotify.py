@@ -153,6 +153,7 @@ async def test_live_screen_renders_mocked_playback_and_errors(tmp_path) -> None:
         app = SpotiApp(LivePlayback(client.get_playback, auth.sign_in))
         async with app.run_test() as pilot:
             await app.workers.wait_for_complete()
+            await pilot.press("ctrl+g")
             title = app.screen.query_one("#track-title", Static)
             artist = app.screen.query_one("#track-artist", Static)
             status = app.screen.query_one("#playback-status", Static)
@@ -238,6 +239,7 @@ async def test_live_keyboard_playback_controls(tmp_path) -> None:
         )
         async with app.run_test() as pilot:
             await app.workers.wait_for_complete()
+            await pilot.press("ctrl+g")
             status = app.screen.query_one("#playback-status", Static)
             track = app.screen.query_one("#track-title", Static)
             bar = app.screen.query_one("#progress", ProgressBar)
@@ -412,6 +414,7 @@ async def test_extended_playback_keyboard_controls(tmp_path) -> None:
         )
         async with app.run_test() as pilot:
             await app.workers.wait_for_complete()
+            await pilot.press("ctrl+g")
             modes = app.screen.query_one("#playback-modes", Static)
             bar = app.screen.query_one("#progress", ProgressBar)
             assert str(modes.render()) == "Shuffle Off  Repeat Off"
@@ -564,6 +567,7 @@ async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
         app = SpotiApp(LivePlayback(client.get_playback), artwork_http=http)
         async with app.run_test() as pilot:
             await asyncio.wait_for(started.wait(), timeout=2)
+            await pilot.press("ctrl+g")
             artwork = app.screen.query_one(AlbumArtwork)
             await pilot.resize_terminal(80, 30)
             assert artwork.is_loading
