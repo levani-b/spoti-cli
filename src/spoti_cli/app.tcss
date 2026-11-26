@@ -345,7 +345,7 @@ Browser.narrow #browser-content {
     height: 1fr;
 }
 
-PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu {
+PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu, ShortcutHelp {
     align: center middle;
     background: transparent;
 }
@@ -392,13 +392,13 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu {
     height: 3;
 }
 
-#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel {
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel, #shortcut-help-panel {
     background: ansi_default;
     color: ansi_default;
 }
 
 .sidebar-section.active-section, #browser-content.active-section,
-#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel {
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel, #shortcut-help-panel {
     border: double $active-green;
     border-title-color: $active-green;
 }
@@ -448,4 +448,15 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu {
     padding: 0;
     color: ansi_default;
     background: ansi_default;
+}
+
+
+#shortcut-help-panel {
+    width: 48;
+    max-width: 100%;
+    height: auto;
+    max-height: 90%;
+    padding: 0 1;
+    overflow-x: hidden;
+    scrollbar-size-vertical: 0;
 }

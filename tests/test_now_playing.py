@@ -20,7 +20,7 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
 
         assert str(header.render()) == "spoti-cli"
         assert not artwork.query("#artwork-label")
-        assert str(shortcuts.render()) == "[p] Play/Pause   [q] Quit"
+        assert str(shortcuts.render()) == "[p] Play/Pause   [q] Quit   [?] Help"
         assert player.styles.border_top[0] == "double"
         for section in (header, artwork, track_info):
             assert section.styles.border_bottom[0] == "double"

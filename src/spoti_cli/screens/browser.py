@@ -60,10 +60,8 @@ class Browser(Screen[None]):
         Binding("up", "focus_detail_header", show=False, priority=True),
         Binding("down", "focus_detail_tracks", show=False, priority=True),
         *(
-            Binding(
-                str(index), f"category({index - 1})", f"Category {index}", priority=True
-            )
-            for index in range(1, 5)
+            Binding(str(index), f"category({index - 1})", category.label, priority=True)
+            for index, category in enumerate(CATEGORIES, 1)
         ),
     ]
 
@@ -134,7 +132,7 @@ class Browser(Screen[None]):
                 )
                 yield Static("— / —", id="browser-time")
             yield Static(
-                "[Ctrl+G] Player  [Tab] Focus  [x] Actions  [a] Add  [Esc] Back",
+                "[Ctrl+G] Player  [Tab] Focus  [Esc] Back  [?] Help",
                 id="browser-keys",
                 markup=False,
             )

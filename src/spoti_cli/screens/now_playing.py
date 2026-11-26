@@ -67,12 +67,12 @@ class NowPlaying(Screen[None]):
                 if isinstance(self.playback, LivePlayback):
                     yield Static(id="playback-modes")
             shortcuts = (
-                "[p] Play/Pause   [q] Quit"
+                "[p] Play/Pause   [q] Quit   [?] Help"
                 if isinstance(self.playback, FakePlayback)
                 else (
                     "[p] Play/Pause   [n] Next   [b] Previous\n"
                     "[s] Restart   [S] Shuffle   [R] Repeat\n"
-                    "[Ctrl+G] Browser   [r] Connect   [q] Quit"
+                    "[Ctrl+G] Browser   [r] Connect   [q] Quit   [?] Help"
                 )
             )
             yield Static(shortcuts, id="shortcuts", markup=False)

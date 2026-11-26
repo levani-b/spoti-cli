@@ -8,12 +8,14 @@ import httpx
 from textual import work
 from textual.app import App
 from textual.binding import Binding
+from textual.widgets import Input, TextArea
 
 from .playback import FakePlayback, LivePlayback
 from .screens.browser import Browser
 from .screens.library import SavedItems
 from .screens.now_playing import NowPlaying
 from .screens.search import ArtistReleases, CatalogSearch, ContextTracks
+from .screens.shortcut_help import ShortcutHelp
 from .spotify.auth import SpotifyAuth, TokenStore
 from .spotify.client import SpotifyClient
 from .spotify.desktop import DesktopDiscovery, start_desktop
@@ -24,7 +26,10 @@ class SpotiApp(App[None]):
     TITLE = "Spoti CLI"
     CSS_PATH = "app.tcss"
     ENABLE_COMMAND_PALETTE = False
-    BINDINGS = [Binding("q", "quit", "Quit")]
+    BINDINGS = [
+        Binding("q", "quit", "Quit"),
+        Binding("question_mark", "shortcut_help", "Keyboard shortcuts"),
+    ]
 
     def __init__(
         self,
@@ -75,6 +80,24 @@ class SpotiApp(App[None]):
     ) -> None:
         if warning := await startup():
             self.notify(warning, title="Spotify desktop", severity="warning")
+
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool:
+        if action == "shortcut_help":
+            return isinstance(self.screen, (NowPlaying, Browser)) and not isinstance(
+                self.screen.focused, (Input, TextArea)
+            )
+        return super().check_action(action, parameters)
+
+    def action_shortcut_help(self) -> None:
+        screen = self.screen
+        self.push_screen(
+            ShortcutHelp(
+                screen,
+                artist_releases=isinstance(screen, Browser)
+                and screen.search.display
+                and screen.search.has_class("browse-artist"),
+            )
+        )
 
     def open_browser(self) -> None:
         browser = self.get_screen("browser", Browser)
