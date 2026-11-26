@@ -23,9 +23,9 @@ from ..spotify.search import (
 from ..widgets.loading import LoadingStatus
 from .mini_player import MiniPlayer
 from .track_list import (
-    TRACK_HEADERS,
     PagedOptionList,
     PlayingRows,
+    TrackHeaders,
     TrackList,
     TrackOption,
 )
@@ -94,9 +94,7 @@ class Search(Vertical):
             yield LoadingStatus(
                 "Enter a track name to search.", id="search-status", markup=False
             )
-            yield Static(
-                TRACK_HEADERS, id="search-track-columns", classes="track-columns"
-            )
+            yield TrackHeaders(id="search-track-columns")
             yield PlayingRows(id="search-results")
             yield Static(
                 "[Tab] Focus  [1–4] Category  [↑/↓] Select  [Enter] Open  [Esc] Back",
@@ -107,11 +105,7 @@ class Search(Vertical):
                 with VerticalScroll(id="detail-info"):
                     yield Static(id="detail-metadata", markup=False)
                 yield LoadingStatus(id="detail-status", markup=False)
-                yield Static(
-                    TRACK_HEADERS,
-                    id="track-columns",
-                    classes="track-columns",
-                )
+                yield TrackHeaders(id="track-columns")
                 yield TrackList()
                 yield Static(id="release-groups")
                 yield LoadingStatus(id="release-status", markup=False)

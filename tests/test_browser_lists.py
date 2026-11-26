@@ -110,6 +110,18 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         rows = app.screen.query_one("#detail-tracks", TrackList)
         header = app.screen.query_one("#track-columns", Static)
         header_region = header.region
+        assert header.size.height == 2
+        assert header.region.bottom == rows.region.y
+        metadata = app.screen.query_one("#detail-metadata", Static)
+        panel = app.screen.query_one("#browser-content")
+        assert (
+            metadata.content_region.x
+            == header.content_region.x
+            == rows.content_region.x
+        )
+        assert header.content_region.x == panel.region.x + 2
+        assert header.content_region.right == panel.region.right - 2
+        assert header.render_line(1).text == "─" * header.size.width
         first = rows.render_line(0)
         assert first.text.startswith(">") and "Song 0" in first.text
         assert (
@@ -119,10 +131,10 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         assert rows.styles.scrollbar_size_vertical == 0
         labels = header.render_line(0).text
         assert labels.split() == ["#", "Song", "Artist", "Length"]
-        assert labels.index("#") == 3
-        assert labels.index("Song") == 7
-        assert first.text[2:5].strip()
-        assert first.text[6] == " "
+        assert labels.index("#") == 2
+        assert labels.index("Song") == 6
+        assert first.text[1:4].strip()
+        assert first.text[5] == " "
         assert cell_len(first.text.split("Test Artist")[0]) == labels.index("Artist")
         assert any(
             segment.text.startswith("Song 0")
@@ -144,7 +156,7 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         await app.workers.wait_for_complete()
         assert rows.option_count == 21
         last_line = rows.render_line(20 - rows.scroll_offset.y).text
-        assert last_line[1:6] == "  21."
+        assert last_line[1:6] == " 21. "
         assert cell_len(last_line.split("Test Artist")[0]) == labels.index("Artist")
         assert rows.highlighted == 19
         assert rows.scroll_offset.y == y
@@ -230,7 +242,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             assert rows.get_option_at_index(2).disabled
             assert first.startswith(">") and "History Song" in first
             assert rows.render_line(2).text[1:6].strip() == "3."
-            assert header.index("#") == 3
+            assert header.index("#") == 2
             assert header.index("Artist") == first.index("History Artist")
             assert header.rstrip().endswith("Length")
             assert first.rstrip().endswith("2:00")
@@ -295,7 +307,7 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
 
         def bars(index):
             line = rows.render_line(index).text
-            assert line[7:].startswith("Same title")
+            assert line[6:].startswith("Same title")
             return line[1:6].strip()
 
         def title_style(index):
@@ -306,12 +318,13 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
             )
 
         assert bars(0) == "1."
-        header = browser.query_one("#search-track-columns", Static).render_line(0).text
+        columns = browser.query_one("#search-track-columns", Static)
+        header = columns.render_line(0).text
         assert header.split() == ["#", "Song", "Artist", "Length"]
-        assert header.index("#") == 3 and header.index("Song") == 7
+        assert header.index("#") == 2 and header.index("Song") == 6
         assert header.index("Artist") == rows.render_line(0).text.index("Same artist")
-        assert rows.render_line(0).text.startswith(">   1. Same title")
-        assert rows.render_line(9).text.startswith("   10. Same title")
+        assert rows.render_line(0).text.startswith(">  1. Same title")
+        assert rows.render_line(9).text.startswith("  10. Same title")
         assert title_style(0).color != PLAYING_STYLE.color
         assert title_style(1).color == PLAYING_STYLE.color
         frame = bars(1)
@@ -322,11 +335,11 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
         assert rows.render_line(1).text[marker_center - 1 : marker_center + 2] == bars(
             1
         )
-        assert rows.render_line(1).text[6] == " "
+        assert rows.render_line(1).text[5] == " "
         selection_style = next(iter(rows.render_line(0))).style
         await pilot.press("down")
         assert rows.render_line(1).text.startswith(">")
-        assert rows.render_line(1).text[1:6] == bars(1).center(5)
+        assert rows.render_line(1).text[1:6] == bars(1).center(4) + " "
         assert next(iter(rows.render_line(1))).style.color == selection_style.color
         assert title_style(1).bgcolor == selection_style.bgcolor
         assert title_style(1).color == PLAYING_STYLE.color
@@ -363,7 +376,7 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
 
         await pilot.press("end")
         line = rows.render_line(99 - rows.scroll_offset.y).text
-        assert line.startswith("> 100.")
+        assert line.startswith(">100.")
         assert line.index("Same title") == header.index("Song")
         assert line.index("Same artist") == header.index("Artist")
         await pilot.press("up")
@@ -373,5 +386,14 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
         await pilot.press("home", *("down",) * 9)
         tenth = rows.render_line(9 - rows.scroll_offset.y).text
         first = rows.render_line(-rows.scroll_offset.y).text
-        assert tenth.startswith(">  10. Same title")
-        assert first.startswith("    1. Same title")
+        assert tenth.startswith("> 10. Same title")
+        assert first.startswith("   1. Same title")
+
+        for width in (70, 42):
+            await pilot.resize_terminal(width, 24)
+            separator = columns.render_line(1).text
+            content = browser.query_one("#browser-content")
+            assert separator == " " + "─" * (content.content_region.width - 2) + " "
+            left = columns.content_region.x + separator.index("─")
+            right = columns.content_region.x + separator.rindex("─")
+            assert left - content.region.x == content.region.right - 1 - right == 2

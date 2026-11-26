@@ -1,3 +1,4 @@
+import asyncio
 from io import BytesIO
 
 import httpx
@@ -66,7 +67,9 @@ async def test_browser_first_keeps_browsing_and_player_in_sync() -> None:
             assert selection == 19 and scroll.y > 0
             await pilot.press("enter")
             await app.workers.wait_for_complete()
-            await pilot.pause(0.7)
+            async with asyncio.timeout(3):
+                while progress.progress < 4.5:
+                    await pilot.pause(0.1)
             assert app.screen is browser and rows.has_focus
             assert (rows.highlighted, rows.scroll_offset) == (selection, scroll)
             assert str(title.render()) == "Playing track"
@@ -84,7 +87,9 @@ async def test_browser_first_keeps_browsing_and_player_in_sync() -> None:
             snapshot = None
             await pilot.press("r")
             await app.workers.wait_for_complete()
-            await pilot.pause(0.55)
+            async with asyncio.timeout(3):
+                while progress.progress != 0:
+                    await pilot.pause(0.1)
             assert str(title.render()) == "—"
             assert str(status.render()) == "No active playback"
             assert progress.progress == 0

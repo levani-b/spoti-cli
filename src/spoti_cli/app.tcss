@@ -170,7 +170,8 @@ Search.browse-tracks #detail-metadata {
 }
 
 .track-columns, Library .saved-page .track-columns {
-    height: 1;
+    width: 100%;
+    height: 2;
     padding: 0;
     color: #edbc75;
     text-style: bold;

@@ -8,7 +8,7 @@ from textual.geometry import Region
 from textual.message import Message
 from textual.strip import Strip
 from textual.style import Style as VisualStyle
-from textual.widgets import OptionList
+from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ..spotify.search import ContextTrack, SearchResult
@@ -19,10 +19,9 @@ PLAYING_STYLE = Style(color=ACTIVE_GREEN)
 _TITLE_SPAN = Style(meta={"track_title": True})
 _EQUALIZER_FRAMES = ("▂▅▃", "▄▂▆", "▆▄▂", "▃▆▄")
 _CURSOR_WIDTH = 1
-_TRACK_MARKER_WIDTH = 5
+_TRACK_MARKER_WIDTH = 4
 _COLUMN_GAP = " "
-_TRACK_MARKER_END = _CURSOR_WIDTH + _TRACK_MARKER_WIDTH
-_TRACK_PREFIX_WIDTH = _TRACK_MARKER_END + len(_COLUMN_GAP)
+_TRACK_PREFIX_WIDTH = _CURSOR_WIDTH + _TRACK_MARKER_WIDTH + len(_COLUMN_GAP)
 
 
 def option_index(strip: Strip) -> int | None:
@@ -42,7 +41,7 @@ class TrackColumns:
     ) -> RenderResult:
         width = options.max_width
         length = min(width, 6)
-        available = max(0, width - length - _TRACK_PREFIX_WIDTH - 2)
+        available = max(0, width - length - _TRACK_PREFIX_WIDTH - 2 * len(_COLUMN_GAP))
         artist = available * 2 // 5
         song = available - artist
         prefix = " " * _CURSOR_WIDTH + self.marker.center(_TRACK_MARKER_WIDTH)
@@ -62,7 +61,33 @@ class TrackColumns:
         yield line
 
 
-TRACK_HEADERS = TrackColumns("Song", "Artist", "Length", marker="#")
+class TrackHeaders(Static):
+    def __init__(self, *, id: str) -> None:
+        super().__init__(
+            TrackColumns("Song", "Artist", "Length", marker="#"),
+            id=id,
+            classes="track-columns",
+        )
+
+    def render_line(self, y: int) -> Strip:
+        if y != 1:
+            return super().render_line(y)
+        region = self.content_region
+        panel = self.screen.query_one("#browser-content").region
+        # Count the space the containing view already leaves beside the borders.
+        left = max(0, panel.x + 2 - region.x)
+        right = max(0, region.right - (panel.right - 2))
+        rule_width = region.width - left - right
+        if rule_width <= 0:
+            return Strip.blank(region.width)
+        return Strip(
+            [
+                Segment(
+                    " " * left + "─" * rule_width + " " * right, Style(color="#b9aa7e")
+                )
+            ],
+            region.width,
+        )
 
 
 class TrackOption(Option):
@@ -140,12 +165,15 @@ class PlayingRows(OptionList):
                 )
             )
         if isinstance(option, TrackOption) and strip.cell_length > _CURSOR_WIDTH:
-            marker_end = min(_TRACK_MARKER_END, strip.cell_length)
+            # Five-digit positions can use the spacer while the title stays fixed.
+            marker_end = min(_TRACK_PREFIX_WIDTH, strip.cell_length)
             marker_width = marker_end - _CURSOR_WIDTH
             style = next(iter(strip.crop(_CURSOR_WIDTH, marker_end))).style
             tail = strip.crop(marker_end)
             number = str(index + 1)
-            number_label = f"{number}." if len(number) < _TRACK_MARKER_WIDTH else number
+            number_label = (
+                f"{number}." if len(number) <= _TRACK_MARKER_WIDTH else number
+            )
             marker = number_label.rjust(_TRACK_MARKER_WIDTH)
             if self._playing_row(strip):
                 marker = _EQUALIZER_FRAMES[self._equalizer_frame].center(
@@ -158,7 +186,9 @@ class PlayingRows(OptionList):
                     else segment
                     for segment in tail
                 )
-            marker_strip = Strip([Segment(marker[:marker_width], style)])
+            marker_strip = Strip(
+                [Segment(marker.ljust(marker_width)[:marker_width], style)]
+            )
             strip = Strip.join((strip.crop(0, _CURSOR_WIDTH), marker_strip, tail))
         return strip
 

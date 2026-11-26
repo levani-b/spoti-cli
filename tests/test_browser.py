@@ -513,11 +513,11 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         await app.workers.wait_for_complete()
         assert library.active_index is None and sidebar.active_index is None
         [(list_id, selection)] = visible_selection_markers(browser)
-        assert list_id == "search-results" and selection[7:].startswith("First song")
+        assert list_id == "search-results" and selection[6:].startswith("First song")
 
         await pilot.press("down")
         [(list_id, selection)] = visible_selection_markers(browser)
-        assert list_id == "search-results" and selection[7:].startswith("Second song")
+        assert list_id == "search-results" and selection[6:].startswith("Second song")
 
         await pilot.press("tab", "tab")
         assert visible_selection_markers(browser) == [
@@ -569,4 +569,4 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         await app.workers.wait_for_complete()
         assert library.active_index is None and sidebar.active_index is None
         [(list_id, selection)] = visible_selection_markers(browser)
-        assert list_id == "search-results" and selection[7:].startswith("First song")
+        assert list_id == "search-results" and selection[6:].startswith("First song")

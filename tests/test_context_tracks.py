@@ -116,7 +116,7 @@ async def test_browse_page_and_play_exact_context_position(tmp_path, kind) -> No
             assert tracks.get_option_at_index(1).disabled
             assert tracks.get_option_at_index(2).disabled
             assert (
-                tracks.render_line(0).text.startswith(">   1.")
+                tracks.render_line(0).text.startswith(">  1.")
                 and "Duplicate" in tracks.render_line(0).text
             )
             await pilot.press("down")

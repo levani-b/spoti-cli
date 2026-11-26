@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 from textual.widgets import ProgressBar, Static
 
+from spoti_cli import playback as playback_module
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback, PlaybackCommand
 from spoti_cli.screens.shortcut_help import ShortcutHelp
@@ -115,7 +116,10 @@ async def test_invalid_refresh_token_requires_sign_in(tmp_path) -> None:
     assert store.load() is None
 
 
-async def test_live_screen_renders_mocked_playback_and_errors(tmp_path) -> None:
+async def test_live_screen_renders_mocked_playback_and_errors(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(playback_module, "monotonic", lambda: 100.0)
     store = TokenStore("client-id", tmp_path / "tokens")
     store.save(Tokens("expired-server-side", "saved", time() + 3600))
     replies = iter([401, 200, "offline", 204])
