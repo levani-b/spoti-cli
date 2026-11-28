@@ -203,7 +203,7 @@ def print_full_ui(track_data, album_art_lines=None):
         
         print("║" + " " * width + "║")
         print("║" + "  Now Playing:".ljust(width) + "║")
-        print("║" + f"  {'▶' if is_playing else '⏸'} {name}".ljust(width) + "║")
+        print("║" + f"  {'Ⅱ' if is_playing else '⏸'} {name}".ljust(width) + "║")
         print("║" + f"    {artist} · {album}".ljust(width) + "║")
         print("║" + " " * width + "║")
     else:

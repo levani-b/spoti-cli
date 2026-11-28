@@ -1,0 +1,1 @@
+"""Spoti CLI terminal application."""
