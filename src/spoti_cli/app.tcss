@@ -1,0 +1,481 @@
+NowPlaying, Browser {
+    align: center top;
+    overflow-y: auto;
+    background: ansi_default;
+    color: ansi_default;
+}
+
+NowPlaying {
+    align: left top;
+    padding-left: 2;
+}
+
+#player {
+    width: 100%;
+    max-width: 54;
+    height: auto;
+    border: double #b9aa7e;
+}
+
+#header, #artwork, #track-info {
+    height: auto;
+    border-bottom: double #b9aa7e;
+}
+
+#header, #artwork Static, #shortcuts {
+    text-align: center;
+}
+
+#header, #track-title {
+    text-style: bold;
+}
+
+#artwork-pixels {
+    content-align: center middle;
+}
+
+#track-info, #shortcuts {
+    padding: 0 1;
+}
+
+#heading, #playback-status {
+    color: #b8cc91;
+}
+
+#track-title, #track-artist {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#progress, #progress Bar {
+    width: 100%;
+}
+
+#progress Bar > .bar--bar {
+    color: #b8cc91;
+    background: #3b4037;
+}
+
+#search-panel {
+    width: 100%;
+    height: 100%;
+}
+
+#search-header, #mini-player {
+    padding: 0 1;
+    color: #b8cc91;
+    text-style: bold;
+}
+
+#search-header {
+    border-bottom: double #b9aa7e;
+    text-align: center;
+}
+
+#search-query {
+    background: ansi_default;
+    color: ansi_default;
+    border: none;
+}
+
+#search-query:focus {
+    background: #24272a;
+    color: #e2d5ae;
+}
+
+#search-tabs {
+    color: #b9aa7e;
+    background: ansi_default;
+}
+
+#search-tabs Tab.-active {
+    color: #edbc75;
+    text-style: bold;
+}
+
+#search-status, #search-shortcuts {
+    height: auto;
+    min-height: 1;
+    padding: 0 1;
+}
+
+#search-status {
+    color: #b8cc91;
+}
+
+#search-results {
+    height: 1fr;
+    background: ansi_default;
+    color: ansi_default;
+    border: none;
+}
+
+#search-results > .option-list--option-highlighted {
+    background: #303245;
+    color: #e2d5ae;
+}
+
+#mini-player {
+    border-top: double #b9aa7e;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#search-detail {
+    display: none;
+    height: 1fr;
+    padding: 0 1;
+}
+
+#detail-info {
+    height: 1fr;
+}
+
+#detail-status, #detail-tracks, #track-columns, #release-groups, #release-status, #artist-releases {
+    display: none;
+}
+
+Search.browse-tracks #detail-info, Search.browse-artist #detail-info {
+    height: auto;
+    max-height: 5;
+}
+
+Search.browse-tracks #detail-status, Search.browse-artist #release-status,
+Search.browse-artist #release-groups, Search.browse-tracks #track-columns {
+    display: block;
+}
+
+Search.browse-tracks #detail-tracks, Search.browse-artist #artist-releases {
+    display: block;
+    height: 1fr;
+    background: ansi_default;
+    color: ansi_default;
+    border: none;
+}
+
+#detail-tracks > .option-list--option-highlighted,
+#artist-releases > .option-list--option-highlighted {
+    background: #303245;
+    color: #e2d5ae;
+}
+
+Search.browse-tracks #detail-info {
+    max-height: 4;
+    overflow-x: hidden;
+}
+
+Search.browse-tracks #detail-metadata {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+.track-columns, Library .saved-page .track-columns {
+    width: 100%;
+    height: 2;
+    padding: 0;
+    color: #edbc75;
+    text-style: bold;
+}
+
+Browser OptionList, Browser VerticalScroll {
+    scrollbar-size: 0 0;
+}
+
+#detail-tracks > .option-list--option,
+#list-track > .option-list--option,
+#list-recent > .option-list--option {
+    padding: 0;
+}
+
+#release-groups {
+    color: #b8cc91;
+}
+
+#detail-shortcuts {
+    color: #b8cc91;
+    margin-top: 1;
+}
+
+Search.show-detail #search-detail {
+    display: block;
+}
+
+Search.show-detail #search-query, Search.show-detail #search-status,
+#search-track-columns {
+    display: none;
+}
+
+Search.show-search-track-columns #search-results {
+    padding: 0;
+}
+
+Search.show-search-track-columns #search-track-columns {
+    display: block;
+}
+
+Search.show-detail #search-track-columns,
+Search.show-detail #search-results, Search.show-detail #search-shortcuts {
+    display: none;
+}
+
+Search.detail-only #search-tabs {
+    display: none;
+}
+
+Library .saved-page {
+    height: 1fr;
+}
+
+Library .saved-page Static {
+    height: auto;
+    min-height: 1;
+    padding: 0 1;
+    color: #b8cc91;
+}
+
+Library OptionList {
+    height: 1fr;
+    background: ansi_default;
+    color: ansi_default;
+    border: none;
+}
+
+Library OptionList > .option-list--option-highlighted {
+    background: #303245;
+    color: #e2d5ae;
+}
+
+#browser-body {
+    height: 1fr;
+    width: 100%;
+}
+
+#browser-sidebar {
+    width: 27%;
+    min-width: 19;
+    max-width: 32;
+    height: 100%;
+}
+
+.sidebar-section, #browser-content {
+    border: double #b9aa7e;
+    border-title-color: #edbc75;
+}
+
+#sidebar-search {
+    height: 3;
+}
+
+#sidebar-library {
+    height: 5;
+}
+
+#sidebar-playlists {
+    height: 1fr;
+}
+
+#browser-content {
+    width: 1fr;
+    height: 100%;
+}
+
+#browser-content > Search, #browser-content > Library {
+    height: 100%;
+}
+
+.browser-heading {
+    color: #b8cc91;
+    text-style: bold;
+}
+
+#browser-sections, #list-playlist {
+    color: ansi_default;
+    background: ansi_default;
+    border: none;
+    padding: 0;
+}
+
+#browser-sections {
+    height: 3;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#list-playlist {
+    height: 1fr;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#browser-sections > .option-list--option-highlighted,
+#list-playlist > .option-list--option-highlighted {
+    color: #e2d5ae;
+    background: #303245;
+}
+
+#status-playlist {
+    height: auto;
+    color: #b8cc91;
+    max-height: 3;
+}
+
+#browser-footer, #browser-keys {
+    height: auto;
+}
+
+#browser-time-row {
+    height: 1;
+    padding: 0 1;
+}
+
+#browser-progress, #browser-progress Bar {
+    width: 1fr;
+}
+
+#browser-progress Bar > .bar--bar {
+    color: #b8cc91;
+    background: #3b4037;
+}
+
+#browser-time {
+    width: auto;
+    margin-left: 1;
+}
+
+#browser-keys {
+    padding: 0 1;
+    color: #b9aa7e;
+}
+
+Browser.narrow #browser-body {
+    layout: vertical;
+}
+
+Browser.narrow #browser-sidebar {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    height: 48%;
+    min-height: 12;
+}
+
+Browser.narrow #browser-content {
+    width: 100%;
+    height: 1fr;
+}
+
+PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu, ShortcutHelp {
+    align: center middle;
+    background: transparent;
+}
+
+#playlist-picker-panel {
+    width: 100%;
+    max-width: 52;
+    height: 80%;
+    max-height: 16;
+}
+
+#remove-dialog {
+    width: 62;
+    max-width: 100%;
+    height: auto;
+    padding: 0 1;
+}
+
+#remove-dialog Static {
+    height: auto;
+}
+
+#remove-dialog Horizontal {
+    height: 3;
+}
+
+#create-playlist-dialog {
+    width: 54;
+    max-width: 100%;
+    height: auto;
+    padding: 0 1;
+}
+
+#create-playlist-dialog Input, #create-playlist-dialog Checkbox {
+    background: ansi_default;
+}
+
+#create-playlist-status {
+    height: auto;
+    color: #b9aa7e;
+}
+
+#create-playlist-dialog Horizontal {
+    height: 3;
+}
+
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel, #shortcut-help-panel {
+    background: ansi_default;
+    color: ansi_default;
+}
+
+.sidebar-section.active-section, #browser-content.active-section,
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel, #shortcut-help-panel {
+    border: double $active-green;
+    border-title-color: $active-green;
+}
+
+#playlist-picker-filter, #playlist-picker-choices {
+    background: ansi_default;
+    color: ansi_default;
+    border: none;
+}
+
+#playlist-picker-choices {
+    height: 1fr;
+    scrollbar-size: 0 0;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#playlist-picker-choices > .option-list--option-highlighted,
+#context-menu-actions > .option-list--option-highlighted {
+    background: #303245;
+    color: #e2d5ae;
+}
+
+#playlist-picker-status, #playlist-picker-keys {
+    height: auto;
+    padding: 0 1;
+    color: #b9aa7e;
+}
+
+
+#context-menu-panel {
+    width: 44;
+    max-width: 100%;
+    height: auto;
+    padding: 0 1;
+}
+
+#context-menu-item {
+    height: 1;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#context-menu-actions {
+    height: auto;
+    border: none;
+    padding: 0;
+    color: ansi_default;
+    background: ansi_default;
+}
+
+
+#shortcut-help-panel {
+    width: 48;
+    max-width: 100%;
+    height: auto;
+    max-height: 90%;
+    padding: 0 1;
+    overflow-x: hidden;
+    scrollbar-size-vertical: 0;
+}

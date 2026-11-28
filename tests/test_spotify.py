@@ -1,0 +1,630 @@
+import asyncio
+import base64
+import hashlib
+from io import BytesIO
+from time import time
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+from PIL import Image
+from rich.color import Color
+from textual.widgets import ProgressBar, Static
+
+from spoti_cli import playback as playback_module
+from spoti_cli.app import SpotiApp
+from spoti_cli.playback import LivePlayback, PlaybackCommand
+from spoti_cli.screens.shortcut_help import ShortcutHelp
+from spoti_cli.spotify import auth as auth_module
+from spoti_cli.spotify.auth import REDIRECT_URI, SCOPE, SpotifyAuth, Tokens, TokenStore
+from spoti_cli.spotify.client import PLAYER_URL, SpotifyClient
+from spoti_cli.spotify.errors import RateLimited, SignInRequired
+from spoti_cli.widgets.artwork import AlbumArtwork
+
+
+async def test_loopback_ignores_invalid_path_and_state(monkeypatch) -> None:
+    start_server = asyncio.start_server
+    address = ""
+
+    async def ephemeral_server(handler, host, port):
+        nonlocal address
+        assert host == "127.0.0.1"
+        server = await start_server(handler, host, 0)
+        address = f"http://{host}:{server.sockets[0].getsockname()[1]}"
+        return server
+
+    def open_browser(_):
+        with httpx.Client(base_url=address, timeout=5, trust_env=False) as browser:
+            assert browser.get("/wrong?state=expected&code=wrong").status_code == 400
+            assert browser.get("/callback?state=wrong&code=wrong").status_code == 400
+            assert (
+                browser.get("/callback?state=expected&state=&code=wrong").status_code
+                == 400
+            )
+            assert (
+                browser.get("/callback?state=expected&code=approved").status_code == 200
+            )
+        return True
+
+    monkeypatch.setattr(auth_module.asyncio, "start_server", ephemeral_server)
+    monkeypatch.setattr(auth_module.webbrowser, "open", open_browser)
+    assert await auth_module.receive_code(
+        "https://accounts.spotify.com/authorize", "expected"
+    ) == ("approved")
+
+
+async def test_pkce_sign_in_and_refresh(tmp_path, monkeypatch) -> None:
+    authorization = {}
+
+    async def callback(url, state):
+        authorization.update(parse_qs(urlsplit(url).query))
+        assert authorization["state"] == [state]
+        assert authorization["redirect_uri"] == [REDIRECT_URI]
+        assert authorization["scope"] == [
+            "user-read-playback-state user-modify-playback-state playlist-read-private "
+            "user-library-read user-library-modify playlist-read-collaborative user-read-recently-played "
+            "playlist-modify-public playlist-modify-private"
+        ]
+        return "code"
+
+    monkeypatch.setattr(auth_module, "receive_code", callback)
+    store = TokenStore("client-id", tmp_path / "tokens")
+
+    def respond(request):
+        form = parse_qs(request.content.decode())
+        assert request.url.path == "/api/token"
+        assert form["client_id"] == ["client-id"]
+        assert "client_secret" not in form
+        if form["grant_type"] == ["authorization_code"]:
+            verifier = form["code_verifier"][0]
+            challenge = (
+                base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+                .decode()
+                .rstrip("=")
+            )
+            assert authorization["code_challenge"] == [challenge]
+            assert authorization["code_challenge_method"] == ["S256"]
+            assert form["code"] == ["code"]
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "first",
+                    "refresh_token": "saved",
+                    "expires_in": 3600,
+                },
+            )
+        assert form["refresh_token"] == ["saved"]
+        return httpx.Response(200, json={"access_token": "new", "expires_in": 3600})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await SpotifyAuth(http, "client-id", store).sign_in()
+        assert store.load().access_token == "first"
+        store.save(Tokens("first", "saved", time() - 1))
+        assert await SpotifyAuth(http, "client-id", store).access_token() == "new"
+        assert store.load().refresh_token == "saved"
+        assert store.path.stat().st_mode & 0o077 == 0
+
+
+async def test_invalid_refresh_token_requires_sign_in(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("expired", "expired-refresh", time() - 1))
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(400, json={"error": "invalid_grant"})
+    )
+    async with httpx.AsyncClient(transport=transport) as http:
+        with pytest.raises(SignInRequired):
+            await SpotifyAuth(http, "client-id", store).access_token()
+    assert store.load() is None
+
+
+async def test_live_screen_renders_mocked_playback_and_errors(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr(playback_module, "monotonic", lambda: 100.0)
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("expired-server-side", "saved", time() + 3600))
+    replies = iter([401, 200, "offline", 204])
+
+    def respond(request):
+        if request.url.host == "accounts.spotify.com":
+            return httpx.Response(
+                200, json={"access_token": "live", "expires_in": 3600}
+            )
+        assert request.url == PLAYER_URL
+        assert request.method == "GET"
+        reply = next(replies)
+        expected = "expired-server-side" if reply == 401 else "live"
+        assert request.headers["Authorization"] == f"Bearer {expected}"
+        if reply == "offline":
+            raise httpx.ConnectError("offline", request=request)
+        if reply != 200:
+            return httpx.Response(reply)
+        return httpx.Response(
+            200,
+            json={
+                "item": {
+                    "name": "[Real Track]",
+                    "artists": [{"name": "First Artist"}, {"name": "Second Artist"}],
+                    "duration_ms": 185000,
+                },
+                "progress_ms": 42000,
+                "is_playing": True,
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        auth = SpotifyAuth(http, "client-id", store)
+        client = SpotifyClient(http, auth)
+        app = SpotiApp(LivePlayback(client.get_playback, auth.sign_in))
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.press("ctrl+g")
+            title = app.screen.query_one("#track-title", Static)
+            artist = app.screen.query_one("#track-artist", Static)
+            status = app.screen.query_one("#playback-status", Static)
+            bar = app.screen.query_one("#progress", ProgressBar)
+            assert str(title.render()) == "[Real Track]"
+            assert str(artist.render()) == "First Artist, Second Artist"
+            assert "Playing" in str(status.render())
+            assert bar.total == 185
+            assert bar.progress == 42
+
+            await pilot.press("p", "r")
+            await app.workers.wait_for_complete()
+            assert "last known" in str(status.render())
+            assert "Cannot reach Spotify" in str(status.render())
+            assert str(title.render()) == "[Real Track]"
+
+            await pilot.press("r")
+            await app.workers.wait_for_complete()
+            assert str(status.render()) == "No active playback"
+            assert str(title.render()) == "—"
+            assert bar.progress == 0
+
+
+async def test_retry_after_is_preserved(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("valid", "saved", time() + 3600))
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(429, headers={"Retry-After": "45"})
+    )
+    async with httpx.AsyncClient(transport=transport) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        with pytest.raises(RateLimited) as error:
+            await client.get_playback()
+    assert error.value.retry_after == 45
+
+
+def player_response(title="Track", playing=True, position_ms=42000, **extra):
+    return httpx.Response(
+        200,
+        json={
+            "item": {"name": title, "duration_ms": 180000},
+            "is_playing": playing,
+            "progress_ms": position_ms,
+            **extra,
+        },
+    )
+
+
+async def test_live_keyboard_playback_controls(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, SCOPE))
+    responses = iter(
+        [
+            ("GET", "", player_response()),
+            ("PUT", "/pause", httpx.Response(204)),
+            ("GET", "", player_response(playing=False)),
+            ("PUT", "/play", httpx.Response(204)),
+            ("GET", "", player_response()),
+            ("POST", "/next", httpx.Response(204)),
+            ("GET", "", player_response("Next", position_ms=0)),
+            ("POST", "/previous", httpx.Response(204)),
+            ("GET", "", player_response(position_ms=25000)),
+            ("PUT", "/seek", httpx.Response(204)),
+            ("GET", "", player_response(position_ms=25000)),
+            ("GET", "", player_response(position_ms=0)),
+        ]
+    )
+
+    def respond(request):
+        method, path, response = next(responses)
+        assert request.method == method
+        assert str(request.url).split("?")[0] == PLAYER_URL + path
+        assert dict(request.url.params) == (
+            {"position_ms": "0"} if path == "/seek" else {}
+        )
+        return response
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        auth = SpotifyAuth(http, "client-id", store)
+        client = SpotifyClient(http, auth)
+        app = SpotiApp(
+            LivePlayback(client.get_playback, auth.sign_in, client.send_command)
+        )
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.press("ctrl+g")
+            status = app.screen.query_one("#playback-status", Static)
+            track = app.screen.query_one("#track-title", Static)
+            bar = app.screen.query_one("#progress", ProgressBar)
+            for key, title, state, position in (
+                ("p", "Track", "Paused", 42),
+                ("p", "Track", "Playing", 42),
+                ("n", "Next", "Playing", 0),
+                ("b", "Track", "Playing", 25),
+                ("s", "Track", "Playing", 0),
+            ):
+                await pilot.press(key)
+                await app.workers.wait_for_complete()
+                assert str(track.render()) == title
+                assert state in str(status.render())
+                assert bar.progress == position
+            await pilot.press("q")
+            assert app.return_code == 0
+    assert next(responses, None) is None
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (
+            httpx.Response(404, json={"error": {"reason": "NO_ACTIVE_DEVICE"}}),
+            "No active Spotify device",
+        ),
+        (
+            httpx.Response(403, json={"error": {"reason": "RESTRICTION_VIOLATED"}}),
+            "does not allow",
+        ),
+        (httpx.Response(500), "could not confirm"),
+    ],
+)
+async def test_playback_command_errors(tmp_path, response, message) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, SCOPE))
+    methods = []
+
+    def respond(request):
+        methods.append(request.method)
+        return player_response() if request.method == "GET" else response
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        playback = LivePlayback(client.get_playback, send=client.send_command)
+        await playback.refresh()
+        await playback.command(PlaybackCommand.NEXT)
+        assert message in playback.message
+        assert playback.track.title == "Track"
+        assert methods == ["GET", "POST"]
+        if response.status_code == 500:
+            await playback.command(PlaybackCommand.NEXT)
+            assert methods == ["GET", "POST", "GET", "POST"]
+
+
+async def test_rapid_toggles_wait_for_reconciliation(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, SCOPE))
+    paused = asyncio.Event()
+    release = asyncio.Event()
+    playing = True
+    requests = []
+
+    async def respond(request):
+        nonlocal playing
+        path = request.url.path.removeprefix("/v1/me/player")
+        requests.append(path)
+        if path == "/pause":
+            paused.set()
+            await release.wait()
+            playing = False
+        elif path == "/play":
+            playing = True
+        else:
+            return player_response(playing=playing)
+        return httpx.Response(204)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        playback = LivePlayback(client.get_playback, send=client.send_command)
+        await playback.refresh()
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(playback.command(PlaybackCommand.TOGGLE))
+            await asyncio.wait_for(paused.wait(), timeout=1)
+            tasks.create_task(playback.command(PlaybackCommand.TOGGLE))
+            await playback.refresh()
+            await asyncio.sleep(0)
+            assert requests == ["", "/pause"]
+            release.set()
+        assert requests == ["", "/pause", "", "/play", ""]
+        assert playback.is_playing
+
+
+async def test_read_only_session_can_request_control_scope(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("read-only", "refresh", time() + 3600))
+
+    def respond(request):
+        assert request.method == "GET"
+        return player_response()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        playback = LivePlayback(client.get_playback, send=client.send_command)
+        await playback.refresh()
+        await playback.command(PlaybackCommand.TOGGLE)
+        assert playback.needs_sign_in
+        assert "Press r to authorize playback controls" in playback.message
+        assert playback.track.title == "Track"
+
+
+async def test_command_refreshes_a_rejected_access_token_once(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("old", "refresh", time() + 3600, SCOPE))
+    requests = []
+
+    def respond(request):
+        requests.append(request.url.path)
+        if request.url.host == "accounts.spotify.com":
+            return httpx.Response(200, json={"access_token": "new", "expires_in": 3600})
+        assert request.method == "POST"
+        if len(requests) == 1:
+            assert request.headers["Authorization"] == "Bearer old"
+            return httpx.Response(401)
+        assert request.headers["Authorization"] == "Bearer new"
+        return httpx.Response(204)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        await client.send_command(PlaybackCommand.NEXT)
+    assert requests == ["/v1/me/player/next", "/api/token", "/v1/me/player/next"]
+
+
+async def test_extended_playback_keyboard_controls(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, SCOPE))
+    volume, position, shuffle, repeat = 98, 2000, False, "off"
+    commands = []
+
+    def respond(request):
+        nonlocal volume, position, shuffle, repeat
+        if request.method == "GET":
+            return player_response(
+                playing=False,
+                position_ms=position,
+                device={"volume_percent": volume, "supports_volume": True},
+                shuffle_state=shuffle,
+                repeat_state=repeat,
+            )
+        assert request.method == "PUT"
+        action = request.url.path.removeprefix("/v1/me/player/")
+        params = dict(request.url.params)
+        commands.append((action, params))
+        if action == "volume":
+            volume = int(params["volume_percent"])
+        elif action == "seek":
+            position = int(params["position_ms"])
+        elif action == "shuffle":
+            shuffle = params["state"] == "true"
+        elif action == "repeat":
+            repeat = params["state"]
+        else:
+            pytest.fail(f"Unexpected command: {action}")
+        return httpx.Response(204)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        auth = SpotifyAuth(http, "client-id", store)
+        client = SpotifyClient(http, auth)
+        app = SpotiApp(
+            LivePlayback(client.get_playback, auth.sign_in, client.send_command)
+        )
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.press("ctrl+g")
+            modes = app.screen.query_one("#playback-modes", Static)
+            bar = app.screen.query_one("#progress", ProgressBar)
+            assert str(modes.render()) == "Shuffle Off  Repeat Off"
+            hints = str(app.screen.query_one("#shortcuts", Static).render())
+            assert "[Ctrl+G] Browser" in hints
+            assert all(
+                label not in hints
+                for label in (
+                    "Search",
+                    "Library",
+                    "Volume",
+                    "Seek",
+                    "Restart",
+                    "Shuffle",
+                    "Repeat",
+                    "Connect",
+                )
+            )
+            await pilot.press("question_mark")
+            assert isinstance(app.screen, ShortcutHelp)
+            help_text = app.screen.contents.plain
+            for shortcut in (
+                "s  Restart",
+                "Shift+S  Shuffle",
+                "Shift+R  Repeat",
+                "r  Connect/Retry",
+            ):
+                assert shortcut in help_text
+            await pilot.press("escape")
+            await pilot.press("/", "L", "+", "-", "h", "l")
+            assert app.screen.query_one("#playback-modes", Static) is modes
+            assert not commands
+            await pilot.press("ctrl+g", "tab", "+", "-", "h", "l")
+            await app.workers.wait_for_complete()
+            assert not commands
+            await pilot.press("ctrl+g")
+
+            for command in (
+                PlaybackCommand.VOLUME_UP,
+                PlaybackCommand.VOLUME_UP,
+                PlaybackCommand.VOLUME_DOWN,
+                PlaybackCommand.SEEK_BACK,
+                PlaybackCommand.SEEK_FORWARD,
+            ):
+                await app.playback.command(command)
+            for key, text in (
+                ("S", "Shuffle On"),
+                ("S", "Shuffle Off"),
+                ("R", "Repeat Context"),
+                ("R", "Repeat Track"),
+                ("R", "Repeat Off"),
+            ):
+                await pilot.press(key)
+                await app.workers.wait_for_complete()
+                assert text in str(modes.render())
+            assert bar.progress == 5
+
+            volume, position = 3, 178000
+            await pilot.press("r")
+            await app.workers.wait_for_complete()
+            await app.playback.command(PlaybackCommand.VOLUME_DOWN)
+            await app.playback.command(PlaybackCommand.SEEK_FORWARD)
+            assert int(app.playback.position) == 179
+    assert commands == [
+        ("volume", {"volume_percent": "100"}),
+        ("volume", {"volume_percent": "95"}),
+        ("seek", {"position_ms": "0"}),
+        ("seek", {"position_ms": "5000"}),
+        ("shuffle", {"state": "true"}),
+        ("shuffle", {"state": "false"}),
+        ("repeat", {"state": "context"}),
+        ("repeat", {"state": "track"}),
+        ("repeat", {"state": "off"}),
+        ("volume", {"volume_percent": "0"}),
+        ("seek", {"position_ms": "179999"}),
+    ]
+
+
+async def test_unsupported_extended_actions_do_not_send_writes(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, SCOPE))
+
+    def respond(request):
+        assert request.method == "GET"
+        return player_response(
+            device={"volume_percent": 50, "supports_volume": False},
+            shuffle_state=False,
+            repeat_state="off",
+            actions={
+                "disallows": {
+                    "seeking": True,
+                    "toggling_shuffle": True,
+                    "toggling_repeat_context": True,
+                }
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        playback = LivePlayback(client.get_playback, send=client.send_command)
+        await playback.refresh()
+        for command, message in (
+            (PlaybackCommand.VOLUME_UP, "does not support volume control"),
+            (PlaybackCommand.SEEK_FORWARD, "does not allow"),
+            (PlaybackCommand.TOGGLE_SHUFFLE, "does not allow"),
+            (PlaybackCommand.CYCLE_REPEAT, "does not allow that repeat change"),
+        ):
+            await playback.command(command)
+            assert message in playback.message
+
+
+async def test_now_playing_loads_and_updates_album_artwork(tmp_path) -> None:
+    images = {}
+    for name, color in (("first", "red"), ("second", "blue")):
+        image = BytesIO()
+        Image.new("RGB", (8, 8), color).save(image, format="PNG")
+        images[name] = image.getvalue()
+
+    requests = []
+    album = "first"
+    playing = True
+    started = asyncio.Event()
+    release = asyncio.Event()
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("token", "refresh", time() + 3600, SCOPE))
+
+    async def respond(request):
+        if str(request.url) == PLAYER_URL:
+            return httpx.Response(
+                200,
+                json={
+                    "item": {
+                        "name": album,
+                        "duration_ms": 60_000,
+                        "album": {"images": [{"url": f"https://i.scdn.co/{album}"}]},
+                    },
+                    "is_playing": playing,
+                },
+            )
+        assert "Authorization" not in request.headers
+        name = request.url.path.removeprefix("/")
+        requests.append(name)
+        if name == "first" and requests == ["first"]:
+            started.set()
+            await release.wait()
+        if name == "timeout":
+            raise httpx.ReadTimeout("Artwork request timed out", request=request)
+        return httpx.Response(200, content=images.get(name, b"invalid image"))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        app = SpotiApp(LivePlayback(client.get_playback), artwork_http=http)
+        async with app.run_test() as pilot:
+            await asyncio.wait_for(started.wait(), timeout=2)
+            await pilot.press("ctrl+g")
+            artwork = app.screen.query_one(AlbumArtwork)
+            await pilot.resize_terminal(80, 30)
+            assert artwork.is_loading
+            frame = str(artwork.render())
+            await pilot.pause(0.25)
+            assert str(artwork.render()) != frame
+            section_height = artwork.size.height
+
+            async def refresh():
+                await pilot.press("r")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+            album = "second"
+            await refresh()
+            release.set()
+            await pilot.pause()
+            assert not artwork.is_loading
+            cover = artwork.render()
+            assert str(cover).splitlines() == ["▀" * 28] * 14
+            colors = {
+                segment.style.color
+                for y in range(artwork.size.height)
+                for segment in artwork.render_line(y)
+                if "▀" in segment.text
+            }
+            assert colors == {Color.parse("#0000ff")}
+            assert artwork.size.height == section_height
+            await pilot.resize_terminal(20, 30)
+            narrow_width = artwork.content_size.width // 2 * 2
+            assert narrow_width < 28
+            assert str(artwork.render()).splitlines() == ["▀" * narrow_width] * (
+                narrow_width // 2
+            )
+            await pilot.resize_terminal(80, 30)
+            assert str(artwork.render()) == str(cover)
+            cover = artwork.render()
+
+            playing = False
+            await refresh()
+            assert artwork.render() is cover
+            assert requests == ["first", "second"]
+
+            for album in ("invalid", "timeout"):
+                await refresh()
+                assert not artwork.is_loading
+                assert str(artwork.render()) != str(cover)
+                assert artwork.size.height == section_height
+
+            album = "second"
+            await refresh()
+            assert str(artwork.render()) == str(cover)
+            assert requests == ["first", "second", "invalid", "timeout"]
