@@ -1,4 +1,5 @@
 import asyncio
+import random
 from time import time
 
 import httpx
@@ -8,7 +9,14 @@ from textual.widgets import OptionList, Static
 
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback, PlaybackSnapshot, Track
-from spoti_cli.screens.track_list import PLAYING_STYLE, TrackList
+from spoti_cli.screens.track_list import (
+    EQUALIZER_LEVELS,
+    PAUSED_EQUALIZER,
+    PAUSED_STYLE,
+    PLAYING_STYLE,
+    Equalizer,
+    TrackList,
+)
 from spoti_cli.spotify.auth import RECENT_SCOPE, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import SpotifyClient
 from spoti_cli.spotify.errors import SignInRequired, SpotifyError
@@ -284,7 +292,16 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             await client.get_saved_items(SearchCategory.RECENT, 0)
 
 
-async def test_playing_marker_tracks_uri_and_playback_state() -> None:
+def test_equalizer_bars_drift_one_or_two_levels() -> None:
+    equalizer = Equalizer(random.Random(7))
+    for _ in range(200):
+        before = list(equalizer.levels)
+        frame = equalizer.step()
+        assert len(frame) == 3 and set(frame) <= set(EQUALIZER_LEVELS)
+        assert all(1 <= abs(a - b) <= 2 for a, b in zip(before, equalizer.levels))
+
+
+async def test_equalizer_tracks_uri_and_playback_state() -> None:
     track_id = "second"
     playing = True
 
@@ -313,6 +330,13 @@ async def test_playing_marker_tracks_uri_and_playback_state() -> None:
             assert line[6:].startswith("Same title")
             return line[1:6].strip()
 
+        def marker_style(index):
+            return next(
+                segment.style
+                for segment in rows.render_line(index)
+                if set(segment.text.strip()) & set(EQUALIZER_LEVELS)
+            )
+
         def title_style(index):
             return next(
                 segment.style
@@ -330,43 +354,62 @@ async def test_playing_marker_tracks_uri_and_playback_state() -> None:
         assert rows.render_line(9).text.startswith("  10. Same title")
         assert title_style(0).color != PLAYING_STYLE.color
         assert title_style(1).color == PLAYING_STYLE.color
-        assert bars(1) == "▶"
-        # The icon takes the place of a one-digit number, keeping the column.
-        assert rows.render_line(1).text.index("▶") == rows.render_line(0).text.index(
-            "1"
-        )
+        frame = bars(1)
+        assert len(frame) == 3 and set(frame) <= set(EQUALIZER_LEVELS)
+        assert marker_style(1).color == PLAYING_STYLE.color
+        await pilot.pause(0.3)
+        assert bars(1) != frame
+        # Right-aligned in the # column, ending where the number's dot does.
+        assert rows.render_line(1).text[2:5] == bars(1)
         assert rows.render_line(1).text[5] == " "
         selection_style = next(iter(rows.render_line(0))).style
         await pilot.press("down")
         assert rows.render_line(1).text.startswith(">")
-        assert rows.render_line(1).text[1:6] == "  ▶  "
+        assert rows.render_line(1).text[1:6] == " " + bars(1) + " "
         assert next(iter(rows.render_line(1))).style.color == selection_style.color
         assert title_style(1).bgcolor == selection_style.bgcolor
         assert title_style(1).color == PLAYING_STYLE.color
         assert bars(1).strip()
 
+        timer = browser._equalizer_timer
+        assert timer._active.is_set()
         await pilot.press("ctrl+g")
         hidden = bars(1)
         await pilot.pause(0.3)
         assert bars(1) == hidden
+        assert not timer._active.is_set()
         await pilot.press("ctrl+g")
         assert app.screen is browser and rows.highlighted == 1
 
         playing = False
         await pilot.press("r")
         await app.workers.wait_for_complete()
-        paused = bars(1)
+        assert bars(1) == PAUSED_EQUALIZER
+        assert marker_style(1).color == PAUSED_STYLE.color
         await pilot.pause(0.3)
-        assert bars(1) == paused and paused.strip()
+        assert bars(1) == PAUSED_EQUALIZER
         assert title_style(1).color == PLAYING_STYLE.color
 
         track_id = "first"
         await pilot.press("r")
         await app.workers.wait_for_complete()
-        assert bars(0) == "▶" and bars(1) == "2."
+        assert bars(0) == PAUSED_EQUALIZER and bars(1) == "2."
         assert title_style(0).color == PLAYING_STYLE.color
         assert title_style(1).color != PLAYING_STYLE.color
         assert rows.highlighted == 1
+
+        # Scrolled out of view, the playing row stops the timer.
+        playing = True
+        await pilot.press("r")
+        await app.workers.wait_for_complete()
+        await pilot.pause(0.2)
+        assert timer._active.is_set()
+        rows.scroll_to(y=60, animate=False, immediate=True)
+        await pilot.pause(0.3)
+        assert not timer._active.is_set()
+        rows.scroll_to(y=0, animate=False, immediate=True)
+        await pilot.pause(0.6)
+        assert timer._active.is_set()
 
         track_id = None
         await pilot.press("r")
@@ -479,7 +522,8 @@ async def test_track_table_contract_across_browser_views(
             assert first.text[0] == ">"
             assert first.text[1:song_column].strip() == "1."
             assert playing.text[0] == " "
-            assert playing.text[1:song_column] == "  ▶  "
+            # Not playing in this fixture, so the bars rest at the paused height.
+            assert playing.text[1:song_column] == " " + PAUSED_EQUALIZER + " "
             assert playing.text.index("Same song") == song_column
             if show_artist:
                 artist_column = header.index("Artist")

@@ -56,7 +56,7 @@ class HintBar(Static):
         self._draw()
 
     def sync(self) -> None:
-        if not self.is_mounted or self.app.screen is not self.screen:
+        if not self.is_mounted or self.app.screen_stack[-1:] != [self.screen]:
             return
         enabled = {
             active.binding.action

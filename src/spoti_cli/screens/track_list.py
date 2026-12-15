@@ -1,9 +1,11 @@
+import random
 from dataclasses import dataclass, replace
 
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
+from textual.geometry import Region
 from textual.message import Message
 from textual.strip import Strip
 from textual.style import Style as VisualStyle
@@ -11,12 +13,14 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ..spotify.search import ContextTrack, SearchResult
-from ..theme import BORDER_MUTED, PLAYING_GREEN, TEXT_MUTED
+from ..theme import BORDER_MUTED, PLAYING_GREEN, PLAYING_MUTED, TEXT_MUTED
 from .mini_player import format_time
 
 PLAYING_STYLE = Style(color=PLAYING_GREEN)
+PAUSED_STYLE = Style(color=PLAYING_MUTED)
 MUTED_STYLE = Style(color=TEXT_MUTED)
-PLAYING_MARKER = "▶"
+EQUALIZER_LEVELS = "▁▂▃▄▅▆▇█"
+PAUSED_EQUALIZER = "▂▂▂"
 _TITLE_SPAN = Style(meta={"track_title": True})
 _MUTED_SPAN = Style(meta={"track_muted": True})
 # Rows narrower than this drop the Artist column so titles keep their room.
@@ -109,6 +113,27 @@ class TrackOption(Option):
         self.uri = result.uri
 
 
+class Equalizer:
+    """Three bars that each drift one or two levels per step, so motion looks smooth."""
+
+    def __init__(self, rng: random.Random | None = None) -> None:
+        self._random = rng or random.Random()
+        self.levels = [2, 5, 1]
+
+    @property
+    def frame(self) -> str:
+        return "".join(EQUALIZER_LEVELS[level] for level in self.levels)
+
+    def step(self) -> str:
+        top = len(EQUALIZER_LEVELS) - 1
+        for index, level in enumerate(self.levels):
+            delta = self._random.choice((-2, -1, 1, 2))
+            # Bounce off the ends so every bar always moves.
+            moved = level + delta
+            self.levels[index] = moved if 0 <= moved <= top else level - delta
+        return self.frame
+
+
 def _cell_segment(segment: Segment, playing: bool) -> Segment:
     meta = segment.style.meta if segment.style else {}
     if playing and meta.get("track_title"):
@@ -121,11 +146,42 @@ def _cell_segment(segment: Segment, playing: bool) -> Segment:
 class PlayingRows(OptionList):
     show_marker_without_focus = False
     _playing_uri: str | None = None
+    _equalizer = PAUSED_EQUALIZER
+    _equalizer_live = False
+    _equalizer_line: int | None = None
 
     def show_playing(self, uri: str | None) -> None:
         if self._playing_uri != uri:
             self._playing_uri = uri
+            self._equalizer_line = None
             self.refresh()
+
+    def show_equalizer(self, frame: str, live: bool) -> bool:
+        """Redraw only the playing row's line; report whether that row is visible."""
+        changed = (frame, live) != (self._equalizer, self._equalizer_live)
+        self._equalizer, self._equalizer_live = frame, live
+        y = self._playing_line()
+        if y is not None and changed:
+            self.refresh(Region(0, y, self.size.width, 1))
+        return y is not None
+
+    def _playing_line(self) -> int | None:
+        if not self._playing_uri or not self.is_on_screen:
+            return None
+        height = self.scrollable_content_region.height
+        cached = self._equalizer_line
+        if (
+            cached is not None
+            and cached < height
+            and self._playing_row(super().render_line(cached))
+        ):
+            return cached
+        self._equalizer_line = None
+        for y in range(height):
+            if self._playing_row(super().render_line(y)):
+                self._equalizer_line = y
+                break
+        return self._equalizer_line
 
     def _playing_row(self, strip: Strip) -> bool:
         index = option_index(strip)
@@ -175,9 +231,9 @@ class PlayingRows(OptionList):
             style = next(iter(strip.crop(_CURSOR_WIDTH, marker_end))).style or Style()
             playing = self._playing_row(strip)
             if playing:
-                # The icon sits where a one-digit number would, keeping the column.
-                marker = PLAYING_MARKER.rjust(_TRACK_MARKER_WIDTH - 1)
-                style += PLAYING_STYLE
+                # Right-aligned like the numbers, so the column stays put.
+                marker = self._equalizer.rjust(_TRACK_MARKER_WIDTH)
+                style += PLAYING_STYLE if self._equalizer_live else PAUSED_STYLE
             else:
                 number = str(index + 1)
                 number_label = (

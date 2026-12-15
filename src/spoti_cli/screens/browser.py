@@ -36,7 +36,14 @@ from .now_playing import PLAYBACK_BINDINGS
 from .playlist_picker import PlaylistPicker
 from .remove_track import RemovePlaylist, RemoveTrack
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
-from .track_list import PagedOptionList, PlayingRows, TrackList, TrackOption
+from .track_list import (
+    PAUSED_EQUALIZER,
+    Equalizer,
+    PagedOptionList,
+    PlayingRows,
+    TrackList,
+    TrackOption,
+)
 
 BROWSER_HINTS = (
     Hint("P", "play playlist", ("play_playlist",)),
@@ -106,6 +113,8 @@ class Browser(Screen[None]):
         self._query_timer: Timer | None = None
         self._progress: tuple[float, float] | None = None
         self._playing_uri: str | None = None
+        self._equalizer = Equalizer()
+        self._equalizer_timer: Timer | None = None
         self._saved: dict[str, bool] = {}
         self._saved_uncertain: set[str] = set()
         self._saved_lock = Lock()
@@ -155,6 +164,9 @@ class Browser(Screen[None]):
         self.watch(self, "focused", self._highlight_focus, init=False)
         self.query_one("#search-query", Input).focus()
         self.set_interval(PROGRESS_INTERVAL, self.sync_playback)
+        self._equalizer_timer = self.set_interval(
+            1 / 7, self._animate_equalizer, pause=True
+        )
         self.sync_playback()
         if self.library.saved_items is not None:
             self.library.request_page(SearchCategory.PLAYLIST)
@@ -166,6 +178,8 @@ class Browser(Screen[None]):
             self.focused.refresh()
 
     def on_screen_suspend(self) -> None:
+        if self._equalizer_timer is not None:
+            self._equalizer_timer.pause()
         self._pending_library_focus = None
         self.search.pending_detail_focus = False
         self._highlight_section(None)
@@ -1023,6 +1037,23 @@ class Browser(Screen[None]):
             elif self.search.display:
                 self.search.retry_detail_page()
 
+    def _show_equalizer(self, live: bool) -> bool:
+        frame = self._equalizer.frame if live else PAUSED_EQUALIZER
+        visible = False
+        for rows in self.query(PlayingRows):
+            visible = rows.show_equalizer(frame, live) or visible
+        return visible
+
+    def _animate_equalizer(self) -> None:
+        if self._equalizer_timer is None:
+            return
+        if self.app.screen_stack[-1:] != [self] or not self.playback.is_playing:
+            self._equalizer_timer.pause()
+            return
+        self._equalizer.step()
+        if not self._show_equalizer(True):
+            self._equalizer_timer.pause()
+
     def sync_playback(self) -> None:
         if self.app.screen_stack[-1:] != [self]:
             return
@@ -1033,6 +1064,14 @@ class Browser(Screen[None]):
             self._playing_uri = uri
             for rows in self.query(PlayingRows):
                 rows.show_playing(uri)
+        # Animate only while playing and the playing row is on screen.
+        live = bool(uri) and self.playback.is_playing
+        visible = self._show_equalizer(live)
+        if self._equalizer_timer is not None:
+            if live and visible:
+                self._equalizer_timer.resume()
+            else:
+                self._equalizer_timer.pause()
         duration = track.duration if track else 0
         position = progress_sample(self.playback.position, duration)
         previous = self._progress

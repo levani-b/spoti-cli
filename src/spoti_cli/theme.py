@@ -16,6 +16,8 @@ ROW_HOVER = "#2a272b"
 
 # Kept for existing imports: the colour that marks the playing track.
 ACTIVE_GREEN = PLAYING_GREEN
+# Playing green at half strength over the background, for paused bars.
+PLAYING_MUTED = "#1c6a3d"
 
 THEME_NAME = "spoti"
 
@@ -25,6 +27,7 @@ THEME_VARIABLES = {
     "foreground-muted": TEXT_MUTED,
     "border-muted": BORDER_MUTED,
     "playing": PLAYING_GREEN,
+    "playing-muted": PLAYING_MUTED,
     "active-green": PLAYING_GREEN,
     "row-highlight": ROW_HIGHLIGHT,
     "row-hover": ROW_HOVER,
