@@ -34,7 +34,7 @@ def assert_active_section(browser, name):
         widget_id = "browser-content" if section == "content" else f"sidebar-{section}"
         box = browser.query_one(f"#{widget_id}")
         assert box.styles.border_top == (
-            "double",
+            "round",
             Color.parse(GOLD if section == name else BORDER_MUTED),
         )
         assert box.styles.border_title_color == Color.parse(
@@ -86,7 +86,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
             for name in ("Search", "Library", "Playlists")
         ]
         assert [box.border_title for box in boxes] == ["Search", "Library", "Playlists"]
-        assert all(box.styles.border_top[0] == "double" for box in boxes)
+        assert all(box.styles.border_top[0] == "round" for box in boxes)
         assert_active_section(browser, "search")
         assert content.styles.border_top[1] == Color.parse(BORDER_MUTED)
         assert boxes[0].region.height < boxes[1].region.height

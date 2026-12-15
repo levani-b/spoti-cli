@@ -23,7 +23,7 @@ async def test_player_help_and_playback() -> None:
         assert "Playback" in text and "p  Play/Pause" in text
         assert "Next" not in text and "Actions" not in text and "Search" not in text
         panel = help_screen.query_one("#shortcut-help-panel")
-        assert panel.styles.border_top[0] == "double"
+        assert panel.styles.border_top[0] == "round"
         assert panel.styles.border_top[1].hex.lower() == GOLD.lower()
 
         now += 2

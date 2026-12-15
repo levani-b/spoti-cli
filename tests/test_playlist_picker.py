@@ -131,7 +131,7 @@ async def test_picker_opens_and_cancels_from_track_lists(make_client, source) ->
             assert isinstance(app.screen, PlaylistPicker)
             panel = app.screen.query_one("#playlist-picker-panel")
             assert panel.border_title == "Add to playlist"
-            assert panel.styles.border_top == ("double", Color.parse(GOLD))
+            assert panel.styles.border_top == ("round", Color.parse(GOLD))
             assert panel.styles.border_title_color == Color.parse(GOLD)
             content = browser.query_one("#browser-content")
             assert content.styles.border_top[1] == Color.parse(BORDER_MUTED)
@@ -370,7 +370,7 @@ async def test_remove_playlist_track(make_client, scenario):
             assert isinstance(app.screen, RemoveTrack)
             if scenario == "cancel":
                 dialog = app.screen.query_one("#remove-dialog")
-                assert dialog.styles.border_top == ("double", Color.parse(GOLD))
+                assert dialog.styles.border_top == ("round", Color.parse(GOLD))
                 assert dialog.styles.border_title_color == Color.parse(GOLD)
                 await pilot.press("escape")
             else:
@@ -561,7 +561,7 @@ async def test_create_playlist_cancel_and_empty_name(make_client):
             name = dialog.query_one("#playlist-name", Input)
             assert dialog.focused is name
             assert dialog.query_one("#create-playlist-dialog").styles.border_top == (
-                "double",
+                "round",
                 Color.parse(GOLD),
             )
             await pilot.press("space", "enter")
@@ -821,7 +821,7 @@ async def test_removal_shortcuts_distinguish_song_and_playlist(make_client, scen
                 == "Remove Playlist from Library"
             )
             assert app.screen.query_one("#remove-dialog").styles.border_top == (
-                "double",
+                "round",
                 Color.parse(GOLD),
             )
             assert not writes
@@ -1023,7 +1023,7 @@ async def test_context_menu_matches_selection_and_restores_focus(make_client, so
                 }[source]
             )
             assert menu.query_one("#context-menu-panel").styles.border_top == (
-                "double",
+                "round",
                 Color.parse(GOLD),
             )
             await pilot.press("down")

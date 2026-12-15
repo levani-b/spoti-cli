@@ -396,7 +396,7 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
             await pilot.resize_terminal(width, 24)
             separator = columns.render_line(1).text
             content = browser.query_one("#browser-content")
-            assert separator == " " + "─" * (content.content_region.width - 2) + " "
+            assert separator == "─" * content.content_region.width
             left = columns.content_region.x + separator.index("─")
             right = columns.content_region.x + separator.rindex("─")
             assert left - content.region.x == content.region.right - 1 - right == 2

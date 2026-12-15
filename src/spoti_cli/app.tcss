@@ -61,15 +61,8 @@ NowPlaying {
     height: 100%;
 }
 
-#search-header, #mini-player {
+#mini-player {
     padding: 0 1;
-    color: $text-muted;
-    text-style: bold;
-}
-
-#search-header {
-    border-bottom: double $border-muted;
-    text-align: center;
 }
 
 #search-query {
@@ -96,7 +89,7 @@ NowPlaying {
 #search-status, #search-shortcuts {
     height: auto;
     min-height: 1;
-    padding: 0 1;
+    padding: 0;
 }
 
 #search-status {
@@ -116,7 +109,6 @@ NowPlaying {
 }
 
 #mini-player {
-    border-top: double $border-muted;
     text-wrap: nowrap;
     text-overflow: ellipsis;
 }
@@ -124,7 +116,7 @@ NowPlaying {
 #search-detail {
     display: none;
     height: 1fr;
-    padding: 0 1;
+    padding: 0;
 }
 
 #detail-info {
@@ -229,7 +221,7 @@ Library .saved-page {
 Library .saved-page Static {
     height: auto;
     min-height: 1;
-    padding: 0 1;
+    padding: 0;
     color: $text-muted;
 }
 
@@ -258,8 +250,10 @@ Library OptionList > .option-list--option-highlighted {
 }
 
 .sidebar-section, #browser-content {
-    border: double $border-muted;
+    border: round $border-muted;
     border-title-color: $text-muted;
+    border-title-style: bold;
+    padding: 0 1;
 }
 
 #sidebar-search {
@@ -418,7 +412,7 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu, Shortc
 
 .sidebar-section.active-section, #browser-content.active-section,
 #playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel, #shortcut-help-panel {
-    border: double $border;
+    border: round $border;
     border-title-color: $border;
 }
 
