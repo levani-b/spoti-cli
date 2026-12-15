@@ -14,6 +14,7 @@ from textual.widgets.option_list import Option
 from ..playback import LivePlayback
 from ..spotify.errors import SignInRequired, SpotifyError
 from ..spotify.search import ContextTrack, LibraryPage, SearchCategory, SearchResult
+from ..theme import GOLD
 from ..widgets.loading import LoadingStatus
 from .mini_player import MiniPlayer
 from .track_list import (
@@ -40,7 +41,7 @@ LABELS = {
 TRACK_CATEGORIES = (SearchCategory.TRACK, SearchCategory.RECENT)
 
 
-ACTIVE_STYLE = Style(color="#edbc75", bold=True)
+ACTIVE_STYLE = Style(color=GOLD, bold=True)
 
 
 class SidebarRows(PlayingRows):

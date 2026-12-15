@@ -12,6 +12,7 @@ from textual import work
 from textual.events import Resize
 from textual.worker import get_current_worker
 
+from ..theme import GOLD, TEXT_MUTED
 from .loading import LoadingStatus
 
 _MAX_COLUMNS = 28
@@ -26,7 +27,7 @@ _PIXELS = (
     "..bbggggbb..",
     "....bbbb....",
 )
-_PALETTE = {"b": "#8398b2", "g": "#b9aa7e", ".": None}
+_PALETTE = {"b": TEXT_MUTED, "g": GOLD, ".": None}
 
 
 @lru_cache(maxsize=12)

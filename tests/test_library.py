@@ -22,7 +22,7 @@ from spoti_cli.spotify.search import (
     SearchResult,
     TrackPage,
 )
-from spoti_cli.theme import ACTIVE_GREEN
+from spoti_cli.theme import GOLD
 
 
 def track(name: str, key: str, **fields) -> dict:
@@ -306,7 +306,7 @@ async def test_open_context_once_then_down(
             assert tracks.highlighted == 1
             active = "#browser-content"
 
-        green = Color.parse(ACTIVE_GREEN)
+        green = Color.parse(GOLD)
         assert [
             section
             for section in (
@@ -377,6 +377,4 @@ async def test_open_library_list_once_then_down(
         assert [widget.id for widget in browser.query(".active-section")] == [
             active[1:]
         ]
-        assert browser.query_one(active).styles.border_top[1] == Color.parse(
-            ACTIVE_GREEN
-        )
+        assert browser.query_one(active).styles.border_top[1] == Color.parse(GOLD)

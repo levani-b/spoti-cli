@@ -19,6 +19,7 @@ from spoti_cli.spotify.search import (
     SearchResult,
     TrackPage,
 )
+from spoti_cli.theme import ROW_HIGHLIGHT
 
 
 async def test_sidebar_truncation_and_scroll_persist_when_changing_focus() -> None:
@@ -175,7 +176,7 @@ async def test_track_columns_scroll_pagination_and_external_playback() -> None:
         assert any(
             segment.style
             and segment.style.bgcolor
-            and segment.style.bgcolor.name == "#303245"
+            and segment.style.bgcolor.name == ROW_HIGHLIGHT
             for segment in selected
         )
 

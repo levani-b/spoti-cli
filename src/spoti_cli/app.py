@@ -19,7 +19,7 @@ from .screens.shortcut_help import ShortcutHelp
 from .spotify.auth import SpotifyAuth, TokenStore
 from .spotify.client import SpotifyClient
 from .spotify.desktop import DesktopDiscovery, start_desktop
-from .theme import ACTIVE_GREEN
+from .theme import SPOTI_THEME, THEME_VARIABLES
 
 
 class SpotiApp(App[None]):
@@ -45,6 +45,8 @@ class SpotiApp(App[None]):
         artwork_http: httpx.AsyncClient | None = None,
     ) -> None:
         super().__init__(ansi_color=True)
+        self.register_theme(SPOTI_THEME)
+        self.theme = SPOTI_THEME.name
         self.playback = playback if playback is not None else FakePlayback()
         self.search_catalog = search_catalog
         self.context_tracks = context_tracks
@@ -56,7 +58,7 @@ class SpotiApp(App[None]):
         self.artwork_http = artwork_http
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
-        return {**super().get_theme_variable_defaults(), "active-green": ACTIVE_GREEN}
+        return {**super().get_theme_variable_defaults(), **THEME_VARIABLES}
 
     def on_mount(self) -> None:
         if isinstance(self.playback, LivePlayback):

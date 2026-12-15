@@ -12,7 +12,7 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ..spotify.search import ContextTrack, SearchResult
-from ..theme import ACTIVE_GREEN
+from ..theme import ACTIVE_GREEN, BORDER_MUTED
 from .mini_player import format_time
 
 PLAYING_STYLE = Style(color=ACTIVE_GREEN)
@@ -83,7 +83,8 @@ class TrackHeaders(Static):
         return Strip(
             [
                 Segment(
-                    " " * left + "─" * rule_width + " " * right, Style(color="#b9aa7e")
+                    " " * left + "─" * rule_width + " " * right,
+                    Style(color=BORDER_MUTED),
                 )
             ],
             region.width,

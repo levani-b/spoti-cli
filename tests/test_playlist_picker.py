@@ -32,7 +32,7 @@ from spoti_cli.spotify.search import (
     TrackPage,
     parse_result,
 )
-from spoti_cli.theme import ACTIVE_GREEN
+from spoti_cli.theme import BORDER_MUTED, GOLD
 
 TRACK = SearchResult("Track", "Artist", "spotify:track:abc")
 PLAYLIST = SearchResult("Owned Mix", "You", "spotify:playlist:owned")
@@ -131,14 +131,14 @@ async def test_picker_opens_and_cancels_from_track_lists(make_client, source) ->
             assert isinstance(app.screen, PlaylistPicker)
             panel = app.screen.query_one("#playlist-picker-panel")
             assert panel.border_title == "Add to playlist"
-            assert panel.styles.border_top == ("double", Color.parse(ACTIVE_GREEN))
-            assert panel.styles.border_title_color == Color.parse(ACTIVE_GREEN)
+            assert panel.styles.border_top == ("double", Color.parse(GOLD))
+            assert panel.styles.border_title_color == Color.parse(GOLD)
             content = browser.query_one("#browser-content")
-            assert content.styles.border_top[1] == Color.parse("#b9aa7e")
+            assert content.styles.border_top[1] == Color.parse(BORDER_MUTED)
             await pilot.press("escape")
             assert app.screen is browser and browser.focused is rows
             assert rows.highlighted == selected
-            assert content.styles.border_top[1] == Color.parse(ACTIVE_GREEN)
+            assert content.styles.border_top[1] == Color.parse(GOLD)
 
 
 async def test_picker_paginates_filters_and_submits_once(make_client) -> None:
@@ -370,8 +370,8 @@ async def test_remove_playlist_track(make_client, scenario):
             assert isinstance(app.screen, RemoveTrack)
             if scenario == "cancel":
                 dialog = app.screen.query_one("#remove-dialog")
-                assert dialog.styles.border_top == ("double", Color.parse(ACTIVE_GREEN))
-                assert dialog.styles.border_title_color == Color.parse(ACTIVE_GREEN)
+                assert dialog.styles.border_top == ("double", Color.parse(GOLD))
+                assert dialog.styles.border_title_color == Color.parse(GOLD)
                 await pilot.press("escape")
             else:
                 if scenario == "changed":
@@ -562,7 +562,7 @@ async def test_create_playlist_cancel_and_empty_name(make_client):
             assert dialog.focused is name
             assert dialog.query_one("#create-playlist-dialog").styles.border_top == (
                 "double",
-                Color.parse(ACTIVE_GREEN),
+                Color.parse(GOLD),
             )
             await pilot.press("space", "enter")
             assert app.screen is dialog
@@ -822,7 +822,7 @@ async def test_removal_shortcuts_distinguish_song_and_playlist(make_client, scen
             )
             assert app.screen.query_one("#remove-dialog").styles.border_top == (
                 "double",
-                Color.parse(ACTIVE_GREEN),
+                Color.parse(GOLD),
             )
             assert not writes
             if scenario == "cancel":
@@ -1024,7 +1024,7 @@ async def test_context_menu_matches_selection_and_restores_focus(make_client, so
             )
             assert menu.query_one("#context-menu-panel").styles.border_top == (
                 "double",
-                Color.parse(ACTIVE_GREEN),
+                Color.parse(GOLD),
             )
             await pilot.press("down")
             assert menu.query_one(OptionList).highlighted == 1

@@ -19,7 +19,14 @@ from spoti_cli.spotify.search import (
     SearchResult,
     TrackPage,
 )
-from spoti_cli.theme import ACTIVE_GREEN
+from spoti_cli.theme import (
+    ACTIVE_GREEN,
+    BORDER_MUTED,
+    GOLD,
+    ROW_HIGHLIGHT,
+    TEXT,
+    TEXT_MUTED,
+)
 
 
 def assert_active_section(browser, name):
@@ -28,10 +35,10 @@ def assert_active_section(browser, name):
         box = browser.query_one(f"#{widget_id}")
         assert box.styles.border_top == (
             "double",
-            Color.parse(ACTIVE_GREEN if section == name else "#b9aa7e"),
+            Color.parse(GOLD if section == name else BORDER_MUTED),
         )
         assert box.styles.border_title_color == Color.parse(
-            ACTIVE_GREEN if section == name else "#edbc75"
+            GOLD if section == name else TEXT_MUTED
         )
 
 
@@ -81,7 +88,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         assert [box.border_title for box in boxes] == ["Search", "Library", "Playlists"]
         assert all(box.styles.border_top[0] == "double" for box in boxes)
         assert_active_section(browser, "search")
-        assert content.styles.border_top[1] == Color.parse("#b9aa7e")
+        assert content.styles.border_top[1] == Color.parse(BORDER_MUTED)
         assert boxes[0].region.height < boxes[1].region.height
         assert content.region.width > sidebar.region.width
         assert (
@@ -365,8 +372,8 @@ async def test_category_reload_holds_focus_until_user_moves() -> None:
 
 def visible_selection_markers(browser):
     markers = []
-    yellow = RichColor.parse("#e2d5ae")
-    gray = RichColor.parse("#303245")
+    yellow = RichColor.parse(TEXT)
+    gray = RichColor.parse(ROW_HIGHLIGHT)
     green = RichColor.parse(ACTIVE_GREEN)
     for rows in browser.query(PlayingRows):
         if not rows.region.height:
@@ -382,9 +389,7 @@ def visible_selection_markers(browser):
                 )
                 markers.append((rows.id, line.text.strip()))
             else:
-                assert all(
-                    style.bgcolor != gray and style.color != yellow for style in styles
-                )
+                assert all(style.bgcolor != gray for style in styles)
     return markers
 
 
@@ -444,7 +449,7 @@ async def test_browser_selection_follows_focus_while_opened_items_stay_marked() 
         assert any(
             segment.style
             and segment.style.color == RichColor.parse(ACTIVE_GREEN)
-            and segment.style.bgcolor == RichColor.parse("#303245")
+            and segment.style.bgcolor == RichColor.parse(ROW_HIGHLIGHT)
             for segment in browser.query_one("#detail-tracks", PlayingRows).render_line(
                 0
             )

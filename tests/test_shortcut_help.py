@@ -6,7 +6,7 @@ from spoti_cli.app import SpotiApp
 from spoti_cli.playback import FakePlayback, LivePlayback
 from spoti_cli.screens.shortcut_help import ShortcutHelp
 from spoti_cli.spotify.search import LibraryPage, SearchResult
-from spoti_cli.theme import ACTIVE_GREEN
+from spoti_cli.theme import GOLD
 
 
 async def test_player_help_and_playback() -> None:
@@ -24,7 +24,7 @@ async def test_player_help_and_playback() -> None:
         assert "Next" not in text and "Actions" not in text and "Search" not in text
         panel = help_screen.query_one("#shortcut-help-panel")
         assert panel.styles.border_top[0] == "double"
-        assert panel.styles.border_top[1].hex.lower() == ACTIVE_GREEN.lower()
+        assert panel.styles.border_top[1].hex.lower() == GOLD.lower()
 
         now += 2
         await pilot.press("p")
