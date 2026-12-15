@@ -2,6 +2,14 @@
 
 Spoti CLI is a keyboard-driven Spotify player and library browser built with Textual. It provides a compact, retro terminal interface for browsing Spotify and controlling playback.
 
+## Screenshots
+
+![Browser view](preview/browser.png)
+
+<p align="center">
+  <img src="preview/player.png" width="600" alt="Player view">
+</p>
+
 ## Features
 
 - Search tracks, artists, albums, and playlists.
