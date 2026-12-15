@@ -19,6 +19,7 @@ from spoti_cli.spotify import auth as auth_module
 from spoti_cli.spotify.auth import REDIRECT_URI, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import PLAYER_URL, SpotifyClient
 from spoti_cli.spotify.errors import RateLimited, SignInRequired
+from spoti_cli.theme import TEXT_MUTED
 from spoti_cli.widgets.artwork import AlbumArtwork
 
 
@@ -178,7 +179,7 @@ async def test_live_screen_renders_mocked_playback_and_errors(
             await pilot.press("r")
             await app.workers.wait_for_complete()
             assert str(status.render()) == "No active playback"
-            assert str(title.render()) == "—"
+            assert str(title.render()) == ""
             assert bar.progress == 0
 
 
@@ -193,6 +194,16 @@ async def test_retry_after_is_preserved(tmp_path) -> None:
         with pytest.raises(RateLimited) as error:
             await client.get_playback()
     assert error.value.retry_after == 45
+
+
+def mode_icons(modes):
+    """The shuffle and repeat icons, each with whether it shows as on (not muted)."""
+    muted = Color.parse(TEXT_MUTED)
+    return [
+        (segment.text.strip(), segment.style.color != muted)
+        for segment in modes.render_line(0)
+        if segment.text.strip()
+    ]
 
 
 def player_response(title="Track", playing=True, position_ms=42000, **extra):
@@ -422,20 +433,21 @@ async def test_extended_playback_keyboard_controls(tmp_path) -> None:
             await pilot.press("ctrl+g")
             modes = app.screen.query_one("#playback-modes", Static)
             bar = app.screen.query_one("#progress", ProgressBar)
-            assert str(modes.render()) == "Shuffle Off  Repeat Off"
+            assert mode_icons(modes) == [("⇄", False), ("↻", False)]
+            await pilot.pause()
             hints = str(app.screen.query_one("#shortcuts", Static).render())
-            assert "[Ctrl+G] Browser" in hints
+            assert "^g browse" in hints
             assert all(
                 label not in hints
                 for label in (
-                    "Search",
-                    "Library",
-                    "Volume",
-                    "Seek",
-                    "Restart",
-                    "Shuffle",
-                    "Repeat",
-                    "Connect",
+                    "search",
+                    "library",
+                    "volume",
+                    "seek",
+                    "restart",
+                    "shuffle",
+                    "repeat",
+                    "connect",
                 )
             )
             await pilot.press("question_mark")
@@ -465,16 +477,17 @@ async def test_extended_playback_keyboard_controls(tmp_path) -> None:
                 PlaybackCommand.SEEK_FORWARD,
             ):
                 await app.playback.command(command)
-            for key, text in (
-                ("S", "Shuffle On"),
-                ("S", "Shuffle Off"),
-                ("R", "Repeat Context"),
-                ("R", "Repeat Track"),
-                ("R", "Repeat Off"),
+            # Icons are gold while a mode is on and muted while it is off.
+            for key, icons in (
+                ("S", [("⇄", True), ("↻", False)]),
+                ("S", [("⇄", False), ("↻", False)]),
+                ("R", [("⇄", False), ("↻", True)]),
+                ("R", [("⇄", False), ("↻¹", True)]),
+                ("R", [("⇄", False), ("↻", False)]),
             ):
                 await pilot.press(key)
                 await app.workers.wait_for_complete()
-                assert text in str(modes.render())
+                assert mode_icons(modes) == icons
             assert bar.progress == 5
 
             volume, position = 3, 178000

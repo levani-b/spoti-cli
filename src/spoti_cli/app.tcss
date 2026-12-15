@@ -6,39 +6,41 @@ NowPlaying, Browser {
 }
 
 NowPlaying {
-    align: left top;
-    padding-left: 2;
+    align: center middle;
 }
 
 #player {
     width: 100%;
     max-width: 54;
     height: auto;
-    border: double $border-muted;
+    padding: 0 2;
+    border: round $border-muted;
+    border-title-align: center;
+    border-title-color: $primary;
+    border-title-style: bold;
 }
 
-#header, #artwork, #track-info {
+#artwork, #track-info {
     height: auto;
-    border-bottom: double $border-muted;
 }
 
-#header, #artwork Static, #shortcuts {
+#artwork Static, #track-info Static {
     text-align: center;
-}
-
-#header, #track-title {
-    text-style: bold;
 }
 
 #artwork-pixels {
     content-align: center middle;
 }
 
-#track-info, #shortcuts {
-    padding: 0 1;
+#track-info {
+    margin-top: 1;
 }
 
-#heading, #playback-status {
+#track-title {
+    text-style: bold;
+}
+
+#track-artist {
     color: $text-muted;
 }
 
@@ -47,13 +49,52 @@ NowPlaying {
     text-overflow: ellipsis;
 }
 
-#progress, #progress Bar {
-    width: 100%;
+#progress-row {
+    height: 1;
+    margin-top: 1;
 }
 
-#progress Bar > .bar--bar {
+#playback-elapsed, #playback-duration {
+    width: auto;
     color: $text-muted;
-    background: $border-muted;
+}
+
+#playback-elapsed {
+    margin-right: 1;
+}
+
+#playback-duration {
+    margin-left: 1;
+}
+
+#progress, #progress Bar {
+    width: 1fr;
+}
+
+#playback-state {
+    height: 1;
+    margin-top: 1;
+    align-horizontal: center;
+}
+
+#playback-status, #playback-modes {
+    width: auto;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#playback-modes {
+    margin-left: 3;
+}
+
+#shortcuts {
+    dock: bottom;
+    width: 100%;
+    height: 1;
+    padding: 0 1;
+    text-align: center;
+    color: $text-muted;
+    text-wrap: nowrap;
 }
 
 #search-panel {

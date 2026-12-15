@@ -1,3 +1,4 @@
+import pytest
 from textual.widgets import ProgressBar, Static
 
 from spoti_cli.app import SpotiApp
@@ -10,29 +11,31 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
     app = SpotiApp()
 
     async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
         screen = app.screen
         player = screen.query_one("#player")
-        header = screen.query_one("#header", Static)
         artwork = screen.query_one("#artwork")
         pixels = artwork.query_one(AlbumArtwork)
         track_info = screen.query_one("#track-info")
         shortcuts = screen.query_one("#shortcuts", Static)
 
-        assert str(header.render()) == "spoti-cli"
+        assert player.border_title == "spoti-cli"
+        assert not screen.query("#header")
         assert not artwork.query("#artwork-label")
-        full_footer = (
-            "[p] Play/Pause    [n] Next    [b] Previous\n"
-            "[Ctrl+G] Browser    [?] Help    [q] Quit"
-        )
+        # Fake playback only toggles, so only the keys it accepts are listed.
+        full_footer = "p play/pause · ? help · q quit"
         assert str(shortcuts.render()) == full_footer
-        assert shortcuts.size.height == 2
+        assert shortcuts.size.height == 1
         assert shortcuts.styles.text_align == "center"
-        assert player.styles.border_top[0] == "double"
-        for section in (header, artwork, track_info):
-            assert section.styles.border_bottom[0] == "double"
-        assert header.region.bottom <= artwork.region.y
+        assert player.styles.border_top[0] == "round"
+        for section in (artwork, track_info):
+            assert section.styles.border_bottom[0] == ""
+        assert player.region.x - screen.region.x == pytest.approx(
+            screen.region.right - player.region.right, abs=1
+        )
         assert artwork.region.bottom <= track_info.region.y
-        assert track_info.region.bottom <= shortcuts.region.y
+        assert track_info.region.bottom <= player.region.bottom
+        assert player.region.bottom <= shortcuts.region.y
         assert pixels.display
         original = str(pixels.render())
         assert "▀" in original
@@ -43,13 +46,11 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
         assert player.region.width < screen.size.width
 
         await pilot.resize_terminal(30, 14)
+        await pilot.pause()
         assert pixels.display
         assert pixels.size.height == 3
-        assert shortcuts.size.height == 2
-        assert str(shortcuts.render()).splitlines() == [
-            "[p] Play/Pause [n] [b]",
-            "[Ctrl+G] [?] [q]",
-        ]
+        assert shortcuts.size.height == 1
+        assert str(shortcuts.render()) == "p play/pause · ? help"
         assert player.region.width <= screen.size.width
 
         await pilot.resize_terminal(10, 24)
@@ -58,11 +59,13 @@ async def test_now_playing_layout_adapts_to_terminal_size() -> None:
         assert narrow_lines
         assert max(map(len, narrow_lines)) <= pixels.size.width
         assert len(narrow_lines) < len(original.splitlines())
-        footer_lines = str(shortcuts.render()).splitlines()
-        assert shortcuts.size.height == len(footer_lines) == 2
-        assert all(len(line) <= shortcuts.content_size.width for line in footer_lines)
+        await pilot.pause()
+        footer = str(shortcuts.render())
+        assert shortcuts.size.height == 1
+        assert "\n" not in footer and len(footer) <= shortcuts.content_size.width
 
         await pilot.resize_terminal(80, 24)
+        await pilot.pause()
         assert pixels.display
         assert str(pixels.render()) == original
         assert str(shortcuts.render()) == full_footer
@@ -96,12 +99,17 @@ async def test_now_playing_keyboard_controls() -> None:
         title = app.screen.query_one("#track-title", Static)
         artist = app.screen.query_one("#track-artist", Static)
         status = app.screen.query_one("#playback-status", Static)
-        time_label = app.screen.query_one("#playback-time", Static)
+        elapsed = app.screen.query_one("#playback-elapsed", Static)
+        duration = app.screen.query_one("#playback-duration", Static)
+
+        def time_label() -> str:
+            return f"{elapsed.render()} / {duration.render()}"
+
         progress = app.screen.query_one("#progress", ProgressBar)
         assert str(title.render()) == "Midnight Relay"
         assert str(artist.render()) == "Signal Archive"
         assert "Paused" in str(status.render())
-        assert str(time_label.render()) == "0:00 / 3:44"
+        assert time_label() == "0:00 / 3:44"
 
         artwork = app.screen.query_one(AlbumArtwork)
         initial_artwork = artwork.render()
@@ -111,12 +119,12 @@ async def test_now_playing_keyboard_controls() -> None:
         now += 0.5
         await pilot.pause(0.55)
         assert progress.progress == 0.5
-        assert str(time_label.render()) == "0:00 / 3:44"
+        assert time_label() == "0:00 / 3:44"
         now += 4.5
         await pilot.press("p")
         assert "Paused" in str(status.render())
         assert progress.progress == 5
-        assert str(time_label.render()) == "0:05 / 3:44"
+        assert time_label() == "0:05 / 3:44"
         now += 10
         await pilot.pause(0.55)
         assert progress.progress == 5

@@ -90,7 +90,7 @@ async def test_browser_first_keeps_browsing_and_player_in_sync() -> None:
             async with asyncio.timeout(3):
                 while progress.progress != 0:
                     await pilot.pause(0.1)
-            assert str(title.render()) == "—"
+            assert str(title.render()) == ""
             assert str(status.render()) == "No active playback"
             assert progress.progress == 0
 
@@ -122,11 +122,11 @@ async def test_live_play_pause_and_idle_indicators_match_across_screens() -> Non
 
         await pilot.press("ctrl+g")
         status = app.screen.query_one("#playback-status", Static)
-        assert str(status.render()) == "Ⅱ Playing"
+        assert str(status.render()) == "▶ Playing"
         await pilot.press("p")
         await app.workers.wait_for_complete()
         assert commands == [PlaybackCommand.PLAY, PlaybackCommand.PAUSE]
-        assert str(status.render()) == "▶ Paused"
+        assert str(status.render()) == "‖ Paused"
         await pilot.press("ctrl+g")
         assert str(mini_player.render()) == "‖ Song · Artist"
 

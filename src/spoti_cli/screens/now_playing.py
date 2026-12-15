@@ -2,14 +2,17 @@ import httpx
 from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
+from textual.content import Content
 from textual.events import Resize
 from textual.screen import Screen
 from textual.widgets import ProgressBar, Static
 
 from ..playback import FakePlayback, LivePlayback, PlaybackCommand
 from ..widgets.artwork import AlbumArtwork
-from .mini_player import PROGRESS_INTERVAL, format_time, progress_sample
+from ..widgets.hints import Hint, HintBar
+from ..widgets.progress import TrackProgress
+from .mini_player import PROGRESS_INTERVAL, format_time, progress_sample, state_icon
 
 PLAYBACK_BINDINGS = [
     Binding("p", "toggle_playback", "Play/Pause"),
@@ -21,28 +24,17 @@ PLAYBACK_BINDINGS = [
 ]
 
 
-class ShortcutFooter(Static):
-    ROWS = (
-        ("[p] Play/Pause", "[n] Next", "[b] Previous"),
-        ("[Ctrl+G] Browser", "[?] Help", "[q] Quit"),
-    )
-
-    def on_resize(self, event: Resize) -> None:
-        width = self.content_size.width
-        layouts = (
-            tuple("    ".join(row) for row in self.ROWS),
-            tuple(" ".join(row) for row in self.ROWS),
-            ("[p] Play/Pause [n] [b]", "[Ctrl+G] [?] [q]"),
-            ("[p] [n] [b]", "^G [?] [q]"),
-            ("p n b", "^G ? q"),
-            ("pnb", "^G?q"),
-            ("pnb", "G?q"),
-            ("p", "?"),
-        )
-        for rows in layouts:
-            if all(len(row) <= width for row in rows):
-                self.update("\n".join(rows))
-                break
+PLAYER_HINTS = (
+    Hint("p", "play/pause", ("toggle_playback",)),
+    Hint("n", "next", ("send_playback('next')",)),
+    Hint("b", "prev", ("send_playback('previous')",)),
+    Hint("^g", "browse", ("open_browser",)),
+    Hint("?", "help", ("shortcut_help",)),
+    Hint("q", "quit", ("quit",)),
+)
+SHUFFLE_ICON = "⇄"
+REPEAT_ICONS = {"track": "↻¹"}
+REPEAT_ICON = "↻"
 
 
 class NowPlaying(Screen[None]):
@@ -68,29 +60,26 @@ class NowPlaying(Screen[None]):
 
     def compose(self) -> ComposeResult:
         track = self.playback.track
-        with Vertical(id="player"):
-            yield Static("spoti-cli", id="header")
+        with Vertical(id="player") as player:
+            player.border_title = "spoti-cli"
             with Vertical(id="artwork"):
                 yield AlbumArtwork(self.artwork_http, id="artwork-pixels")
             with Vertical(id="track-info"):
-                yield Static("Now Playing", id="heading")
                 yield Static(
-                    track.title if track else "—", id="track-title", markup=False
+                    track.title if track else "", id="track-title", markup=False
                 )
                 yield Static(
-                    track.artist if track else "—", id="track-artist", markup=False
+                    track.artist if track else "", id="track-artist", markup=False
                 )
-                yield Static(id="playback-status", markup=False)
-                yield ProgressBar(
-                    total=track.duration if track else 1,
-                    show_percentage=False,
-                    show_eta=False,
-                    id="progress",
-                )
-                yield Static(id="playback-time")
-                if isinstance(self.playback, LivePlayback):
-                    yield Static(id="playback-modes")
-            yield ShortcutFooter(id="shortcuts", markup=False)
+                with Horizontal(id="progress-row"):
+                    yield Static(id="playback-elapsed")
+                    yield TrackProgress(track.duration if track else 1, id="progress")
+                    yield Static(id="playback-duration")
+                with Horizontal(id="playback-state"):
+                    yield Static(id="playback-status", markup=False)
+                    if isinstance(self.playback, LivePlayback):
+                        yield Static(id="playback-modes")
+        yield HintBar(PLAYER_HINTS, id="shortcuts")
 
     def on_resize(self, event: Resize) -> None:
         for artwork in self.query(AlbumArtwork):
@@ -166,14 +155,19 @@ class NowPlaying(Screen[None]):
         if not isinstance(self.playback, LivePlayback):
             return
         snapshot = self.playback.snapshot
-        shuffle = repeat = "—"
-        if snapshot:
-            if snapshot.shuffle is not None:
-                shuffle = "On" if snapshot.shuffle else "Off"
-            if snapshot.repeat is not None:
-                repeat = snapshot.repeat.title()
+        shuffle = bool(snapshot and snapshot.shuffle)
+        repeat = snapshot.repeat if snapshot else None
+        repeating = repeat not in (None, "off")
+        # Gold when a mode is on, muted when it is off or unknown.
         self.query_one("#playback-modes", Static).update(
-            f"Shuffle {shuffle}  Repeat {repeat}"
+            Content.assemble(
+                (SHUFFLE_ICON, "$primary" if shuffle else "$text-muted"),
+                "  ",
+                (
+                    REPEAT_ICONS.get(repeat or "", REPEAT_ICON),
+                    "$primary" if repeating else "$text-muted",
+                ),
+            )
         )
 
     def refresh_playback(self) -> None:
@@ -184,9 +178,9 @@ class NowPlaying(Screen[None]):
         ):
             self._shown_snapshot = self.playback.snapshot
             self.query_one(AlbumArtwork).show_url(track.artwork_url if track else None)
-            self.query_one("#track-title", Static).update(track.title if track else "—")
+            self.query_one("#track-title", Static).update(track.title if track else "")
             self.query_one("#track-artist", Static).update(
-                track.artist if track else "—"
+                track.artist if track else ""
             )
             self.query_one("#progress", ProgressBar).update(
                 total=track.duration if track else 1
@@ -196,12 +190,16 @@ class NowPlaying(Screen[None]):
             self._show_playback_modes()
         status = "No active playback"
         if track:
-            status = "Ⅱ Playing" if self.playback.is_playing else "▶ Paused"
+            playing = self.playback.is_playing
+            status = f"{state_icon(playing)} {'Playing' if playing else 'Paused'}"
         if isinstance(self.playback, LivePlayback) and self.playback.message:
             message = self.playback.message
             status = f"{status} (last known) · {message}" if track else message
         if status != self._shown_status:
-            self.query_one("#playback-status", Static).update(status)
+            content = Content.styled(status, "$text-muted")
+            if track:
+                content = content.stylize("$playing", 0, 1)
+            self.query_one("#playback-status", Static).update(content)
             self._shown_status = status
 
         position = progress_sample(
@@ -212,9 +210,10 @@ class NowPlaying(Screen[None]):
             self._shown_position = position
         seconds = int(position)
         if seconds != self._shown_seconds:
-            self.query_one("#playback-time", Static).update(
-                f"{format_time(seconds)} / {format_time(int(track.duration))}"
-                if track
-                else "— / —"
+            self.query_one("#playback-elapsed", Static).update(
+                format_time(seconds) if track else ""
+            )
+            self.query_one("#playback-duration", Static).update(
+                format_time(int(track.duration)) if track else ""
             )
             self._shown_seconds = seconds
