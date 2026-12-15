@@ -28,15 +28,33 @@ Spotify actions depend on the account's permissions, available devices, and curr
 - A Spotify account and a Spotify Developer app with Web API access
 - A terminal that supports Unicode characters; Linux is required for automatic desktop-client startup
 
-## Installation and setup
+## Install
 
-Clone the repository and install the locked dependencies:
+### Option 1: install as a command (recommended)
 
 ```bash
-git clone https://github.com/levani-b/spoti-cli.git
-cd spoti-cli
-uv sync --locked
+uv tool install git+https://github.com/levani-b/spoti-cli
 ```
+
+Then run from anywhere:
+
+```bash
+spoti-cli
+```
+
+If you get "command not found", run `uv tool update-shell` and open a new terminal.
+
+### Option 2: run from a clone
+
+```bash
+git clone https://github.com/levani-b/spoti-cli
+cd spoti-cli
+uv run --locked spoti-cli
+```
+
+Tip: inside the clone, `uv tool install --editable .` makes the `spoti-cli` command use your local code, so your changes apply right away.
+
+## Spotify setup
 
 In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), create an app and add this redirect URI:
 
@@ -44,7 +62,7 @@ In the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), c
 http://127.0.0.1:8888/callback
 ```
 
-Set the app's Client ID in the environment. The application uses OAuth Authorization Code with PKCE and does not require a client secret.
+Set the app's Client ID in the environment before starting Spoti CLI, whichever install option you use. The application uses OAuth Authorization Code with PKCE and does not require a client secret.
 
 ```bash
 export SPOTIFY_CLIENT_ID=your_client_id
@@ -54,11 +72,20 @@ The application reads this environment variable directly; it does not load a `.e
 
 ## Run
 
-```bash
-uv run --locked spoti-cli
-```
+Start the app with `spoti-cli` (option 1) or `uv run --locked spoti-cli` from the clone (option 2).
 
 With `SPOTIFY_CLIENT_ID` configured, the Browser is the startup screen. On Linux, Spoti CLI attempts to start the Spotify desktop client if it is not already running.
+
+## Update / Uninstall
+
+Option 1:
+
+```bash
+uv tool upgrade spoti-cli     # update
+uv tool uninstall spoti-cli   # uninstall
+```
+
+Option 2: run `git pull` inside the clone to update. To uninstall, delete the clone.
 
 ## Keyboard shortcuts
 
