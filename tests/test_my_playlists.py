@@ -127,7 +127,7 @@ async def test_my_playlists_navigation_and_both_playback_modes(tmp_path) -> None
             )
             await pilot.press("P")
             await app.workers.wait_for_complete()
-            assert "Playing · Track One" in str(
+            assert "▶ Track One" in str(
                 app.screen.query_one("#mini-player", Static).render()
             )
             await pilot.press("escape")

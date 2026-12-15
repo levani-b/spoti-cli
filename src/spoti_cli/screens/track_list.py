@@ -4,7 +4,6 @@ from rich.console import Console, ConsoleOptions, RenderResult
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
-from textual.geometry import Region
 from textual.message import Message
 from textual.strip import Strip
 from textual.style import Style as VisualStyle
@@ -12,12 +11,16 @@ from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
 from ..spotify.search import ContextTrack, SearchResult
-from ..theme import ACTIVE_GREEN, BORDER_MUTED
+from ..theme import BORDER_MUTED, PLAYING_GREEN, TEXT_MUTED
 from .mini_player import format_time
 
-PLAYING_STYLE = Style(color=ACTIVE_GREEN)
+PLAYING_STYLE = Style(color=PLAYING_GREEN)
+MUTED_STYLE = Style(color=TEXT_MUTED)
+PLAYING_MARKER = "▶"
 _TITLE_SPAN = Style(meta={"track_title": True})
-_EQUALIZER_FRAMES = ("▂▅▃", "▄▂▆", "▆▄▂", "▃▆▄")
+_MUTED_SPAN = Style(meta={"track_muted": True})
+# Rows narrower than this drop the Artist column so titles keep their room.
+_ARTIST_MIN_WIDTH = 46
 _CURSOR_WIDTH = 1
 _TRACK_MARKER_WIDTH = 4
 _COLUMN_GAP = " "
@@ -41,22 +44,26 @@ class TrackColumns:
     ) -> RenderResult:
         width = options.max_width
         length = min(width, 6)
-        available = max(0, width - length - _TRACK_PREFIX_WIDTH - 2 * len(_COLUMN_GAP))
-        artist = available * 2 // 5
+        show_artist = width >= _ARTIST_MIN_WIDTH
+        gaps = 2 if show_artist else 1
+        available = max(
+            0, width - length - _TRACK_PREFIX_WIDTH - gaps * len(_COLUMN_GAP)
+        )
+        artist = available * 2 // 5 if show_artist else 0
         song = available - artist
         prefix = " " * _CURSOR_WIDTH + self.marker.center(_TRACK_MARKER_WIDTH)
         prefix += _COLUMN_GAP
         line = Text(prefix, no_wrap=True, overflow="crop")
-        for index, (value, size) in enumerate(
-            ((self.song, song), (self.artist, artist))
-        ):
+        cells = [(self.song, song, _TITLE_SPAN)]
+        if show_artist:
+            cells.append((self.artist, artist, _MUTED_SPAN))
+        for value, size, span in cells:
             cell = Text(" ".join(value.split()))
             cell.truncate(size, overflow="ellipsis", pad=True)
-            if index == 0:
-                cell.stylize(_TITLE_SPAN)
+            cell.stylize(span)
             line.append(cell)
             line.append(_COLUMN_GAP)
-        line.append(self.length.rjust(length))
+        line.append(self.length.rjust(length), _MUTED_SPAN)
         line.truncate(width, overflow="crop")
         yield line
 
@@ -84,7 +91,7 @@ class TrackHeaders(Static):
             [
                 Segment(
                     " " * left + "─" * rule_width + " " * right,
-                    Style(color=BORDER_MUTED),
+                    self.rich_style + Style(color=BORDER_MUTED),
                 )
             ],
             region.width,
@@ -95,34 +102,30 @@ class TrackOption(Option):
     def __init__(self, result: SearchResult, duration_ms: int | None) -> None:
         prompt = TrackColumns(
             result.name,
-            result.byline or "—",
-            format_time(duration_ms // 1000) if duration_ms is not None else "—",
+            result.byline,
+            format_time(duration_ms // 1000) if duration_ms is not None else "",
         )
         super().__init__(prompt, disabled=not result.uri)
         self.uri = result.uri
 
 
+def _cell_segment(segment: Segment, playing: bool) -> Segment:
+    meta = segment.style.meta if segment.style else {}
+    if playing and meta.get("track_title"):
+        return Segment(segment.text, segment.style + PLAYING_STYLE)
+    if meta.get("track_muted"):
+        return Segment(segment.text, segment.style + MUTED_STYLE)
+    return segment
+
+
 class PlayingRows(OptionList):
     show_marker_without_focus = False
     _playing_uri: str | None = None
-    _equalizer_frame = 0
 
     def show_playing(self, uri: str | None) -> None:
         if self._playing_uri != uri:
             self._playing_uri = uri
-            self._equalizer_frame = 0
             self.refresh()
-
-    def advance_equalizer(self, frame: int) -> None:
-        frame %= len(_EQUALIZER_FRAMES)
-        if not self._playing_uri or self._equalizer_frame == frame:
-            return
-        self._equalizer_frame = frame
-        if not self.is_on_screen:
-            return
-        for y in range(self.scrollable_content_region.height):
-            if self._playing_row(super().render_line(y)):
-                self.refresh(Region(0, y, self.size.width, 1))
 
     def _playing_row(self, strip: Strip) -> bool:
         index = option_index(strip)
@@ -169,24 +172,22 @@ class PlayingRows(OptionList):
             # Five-digit positions can use the spacer while the title stays fixed.
             marker_end = min(_TRACK_PREFIX_WIDTH, strip.cell_length)
             marker_width = marker_end - _CURSOR_WIDTH
-            style = next(iter(strip.crop(_CURSOR_WIDTH, marker_end))).style
-            tail = strip.crop(marker_end)
-            number = str(index + 1)
-            number_label = (
-                f"{number}." if len(number) <= _TRACK_MARKER_WIDTH else number
+            style = next(iter(strip.crop(_CURSOR_WIDTH, marker_end))).style or Style()
+            playing = self._playing_row(strip)
+            if playing:
+                # The icon sits where a one-digit number would, keeping the column.
+                marker = PLAYING_MARKER.rjust(_TRACK_MARKER_WIDTH - 1)
+                style += PLAYING_STYLE
+            else:
+                number = str(index + 1)
+                number_label = (
+                    f"{number}." if len(number) <= _TRACK_MARKER_WIDTH else number
+                )
+                marker = number_label.rjust(_TRACK_MARKER_WIDTH)
+                style += MUTED_STYLE
+            tail = Strip(
+                _cell_segment(segment, playing) for segment in strip.crop(marker_end)
             )
-            marker = number_label.rjust(_TRACK_MARKER_WIDTH)
-            if self._playing_row(strip):
-                marker = _EQUALIZER_FRAMES[self._equalizer_frame].center(
-                    _TRACK_MARKER_WIDTH
-                )
-                style = (style or Style()) + PLAYING_STYLE
-                tail = Strip(
-                    Segment(segment.text, segment.style + PLAYING_STYLE)
-                    if segment.style and segment.style.meta.get("track_title")
-                    else segment
-                    for segment in tail
-                )
             marker_strip = Strip(
                 [Segment(marker.ljust(marker_width)[:marker_width], style)]
             )

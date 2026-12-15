@@ -5,6 +5,7 @@ from rich.text import Text
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import Vertical, VerticalScroll
+from textual.content import Content
 from textual.message import Message
 from textual.widgets import Input, OptionList, Static, Tab, Tabs
 from textual.widgets.option_list import Option
@@ -423,17 +424,22 @@ class Search(Vertical):
         return self.query_one("#search-results", OptionList)
 
     def _show_metadata(self, result: SearchResult, category: SearchCategory) -> None:
-        metadata = [f"{label}: {value}" for label, value in result.metadata]
-        lines = [
-            category.title(),
-            result.name,
-            "",
-            *(metadata or ["No additional metadata available."]),
-        ]
         if category in (SearchCategory.ALBUM, SearchCategory.PLAYLIST):
             self._update_track_header(result, category)
         else:
-            self.query_one("#detail-metadata", Static).update("\n".join(lines))
+            metadata = [
+                Content.assemble((f"{label}: ", "$text-muted"), value)
+                for label, value in result.metadata
+            ] or [Content.styled("No additional metadata available.", "$text-muted")]
+            self.query_one("#detail-metadata", Static).update(
+                Content("\n").join(
+                    [
+                        Content.styled(result.name, "bold"),
+                        Content.styled(category.title(), "$text-muted"),
+                        *metadata,
+                    ]
+                )
+            )
         self.add_class("show-detail")
         detail = self.query_one("#detail-info", VerticalScroll)
         detail.scroll_home(animate=False)
@@ -446,23 +452,22 @@ class Search(Vertical):
         metadata = dict(result.metadata)
         owner_key = "Artist" if category is SearchCategory.ALBUM else "Owner"
         byline = metadata.get(owner_key) or result.byline
-        lines = [result.name]
+        parts = [category.title()]
         if byline:
-            lines.append(f"{owner_key}: {byline}")
-        parts = []
+            parts.append(byline)
         year = metadata.get("Released", "")[:4]
         if category is SearchCategory.ALBUM and len(year) == 4 and year.isdigit():
-            parts.append(f"Year: {year}")
+            parts.append(year)
         count = str(total) if total is not None else metadata.get("Track count")
         if count is not None:
-            parts.append(f"Track count: {count}")
-        if parts:
-            lines.append("  ·  ".join(parts))
+            parts.append(f"{count} track" if count == "1" else f"{count} tracks")
+        lines = [
+            Content.styled(" ".join(result.name.split()), "bold"),
+            Content.styled(" · ".join(parts), "$text-muted"),
+        ]
         if description := metadata.get("Description"):
-            lines.append(description)
-        if len(lines) == 1:
-            lines.append("No additional metadata available.")
-        self.query_one("#detail-metadata", Static).update("\n".join(lines))
+            lines.append(Content.styled(" ".join(description.split()), "$text-muted"))
+        self.query_one("#detail-metadata", Static).update(Content("\n").join(lines))
 
     def _show_artist(self, artist: SearchResult) -> None:
         self._show_metadata(artist, SearchCategory.ARTIST)

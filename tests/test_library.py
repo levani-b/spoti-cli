@@ -116,7 +116,8 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
             labels = library.query_one("#liked-columns", Static).render_line(0).text
             song = rows.render_line(0).text
             assert song.startswith(">  1.") and "First" in song
-            assert labels.index("Artist") == song.index("Artist")
+            # Narrow tables drop the Artist column so the title keeps its room.
+            assert "Artist" not in labels and "Artist" not in song
             assert labels.rstrip().endswith("Length")
             assert song.rstrip().endswith("2:00")
             assert rows.get_option_at_index(1).disabled
@@ -128,9 +129,7 @@ async def test_library_tabs_pagination_playback_and_album_history(tmp_path) -> N
                 rows.render_line(2 - rows.scroll_offset.y).text.startswith(">")
                 and "Picked" in rows.render_line(2 - rows.scroll_offset.y).text
             )
-            assert "Playing · Picked" in str(
-                library.query_one("#mini-player", Static).render()
-            )
+            assert "▶ Picked" in str(library.query_one("#mini-player", Static).render())
             await pilot.press("2")
             assert library.focused is rows
             assert library.library.category is SearchCategory.TRACK

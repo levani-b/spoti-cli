@@ -738,7 +738,9 @@ async def test_playlist_header_only_uses_profile_name_for_the_owner(
             await app.workers.wait_for_complete()
             metadata = str(app.screen.query_one("#detail-metadata", Static).render())
             assert "A Mix" in metadata
-            assert ("Owner: My Spotify Name" in metadata) == (owner_id == "account123")
+            assert ("Playlist · My Spotify Name" in metadata) == (
+                owner_id == "account123"
+            )
             assert owner_id not in metadata
     assert len(profile_calls) == 1
 

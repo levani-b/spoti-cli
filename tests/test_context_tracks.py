@@ -110,7 +110,7 @@ async def test_browse_page_and_play_exact_context_position(tmp_path, kind) -> No
             await pilot.pause()
             meta = str(screen.query_one("#detail-metadata", Static).render())
             assert f"Test {kind}" in meta
-            assert ("Artist: Artist" if kind == "album" else "Owner: Owner") in meta
+            assert ("Album · Artist" if kind == "album" else "Playlist · Owner") in meta
             assert screen.focused is tracks
             assert tracks.option_count == 3
             assert tracks.get_option_at_index(1).disabled
@@ -136,7 +136,7 @@ async def test_browse_page_and_play_exact_context_position(tmp_path, kind) -> No
             )
             await pilot.press("enter")
             await app.workers.wait_for_complete()
-            assert "Playing · Duplicate" in str(
+            assert "▶ Duplicate" in str(
                 screen.query_one("#mini-player", Static).render()
             )
             await pilot.press("escape")

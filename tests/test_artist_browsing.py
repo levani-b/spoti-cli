@@ -129,7 +129,7 @@ async def test_artist_releases_pagination_and_nested_album_playback(tmp_path) ->
             assert tracks.render_line(0).text.startswith(">  1.")
             await pilot.press("enter")
             await app.workers.wait_for_complete()
-            assert "Playing · Album Track" in str(
+            assert "▶ Album Track" in str(
                 screen.query_one("#mini-player", Static).render()
             )
 

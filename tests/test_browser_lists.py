@@ -284,7 +284,7 @@ async def test_recently_played_scope_response_and_playback(tmp_path) -> None:
             await client.get_saved_items(SearchCategory.RECENT, 0)
 
 
-async def test_equalizer_tracks_uri_and_playback_state() -> None:
+async def test_playing_marker_tracks_uri_and_playback_state() -> None:
     track_id = "second"
     playing = True
 
@@ -330,19 +330,16 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
         assert rows.render_line(9).text.startswith("  10. Same title")
         assert title_style(0).color != PLAYING_STYLE.color
         assert title_style(1).color == PLAYING_STYLE.color
-        frame = bars(1)
-        assert len(frame) == 3 and frame.strip()
-        await pilot.pause(0.3)
-        assert bars(1) != frame
-        marker_center = header.index("#")
-        assert rows.render_line(1).text[marker_center - 1 : marker_center + 2] == bars(
-            1
+        assert bars(1) == "▶"
+        # The icon takes the place of a one-digit number, keeping the column.
+        assert rows.render_line(1).text.index("▶") == rows.render_line(0).text.index(
+            "1"
         )
         assert rows.render_line(1).text[5] == " "
         selection_style = next(iter(rows.render_line(0))).style
         await pilot.press("down")
         assert rows.render_line(1).text.startswith(">")
-        assert rows.render_line(1).text[1:6] == bars(1).center(4) + " "
+        assert rows.render_line(1).text[1:6] == "  ▶  "
         assert next(iter(rows.render_line(1))).style.color == selection_style.color
         assert title_style(1).bgcolor == selection_style.bgcolor
         assert title_style(1).color == PLAYING_STYLE.color
@@ -366,7 +363,7 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
         track_id = "first"
         await pilot.press("r")
         await app.workers.wait_for_complete()
-        assert len(bars(0)) == 3 and bars(1) == "2."
+        assert bars(0) == "▶" and bars(1) == "2."
         assert title_style(0).color == PLAYING_STYLE.color
         assert title_style(1).color != PLAYING_STYLE.color
         assert rows.highlighted == 1
@@ -468,7 +465,10 @@ async def test_track_table_contract_across_browser_views(
             header = columns.render_line(0).text
             line = columns.render_line(1).text
             assert columns.region.bottom == rows.region.y
-            assert header.split() == ["#", "Song", "Artist", "Length"]
+            # Narrow tables drop the Artist column first.
+            show_artist = width >= 90
+            artist = ["Artist"] if show_artist else []
+            assert header.split() == ["#", "Song", *artist, "Length"]
             assert line.strip() == "─" * (panel.region.width - 4)
             assert columns.content_region.x + line.index("─") == panel.region.x + 2
             assert columns.content_region.x + line.rindex("─") == panel.region.right - 3
@@ -479,10 +479,11 @@ async def test_track_table_contract_across_browser_views(
             assert first.text[0] == ">"
             assert first.text[1:song_column].strip() == "1."
             assert playing.text[0] == " "
-            assert len(playing.text[1:song_column].strip()) == 3
+            assert playing.text[1:song_column] == "  ▶  "
             assert playing.text.index("Same song") == song_column
-            artist_column = header.index("Artist")
-            assert playing.text[artist_column:].startswith("Test")
+            if show_artist:
+                artist_column = header.index("Artist")
+                assert playing.text[artist_column:].startswith("Test")
             assert playing.text.index("1:01") + 4 == header.index("Length") + 6
             assert any(
                 segment.text.startswith("Same song")

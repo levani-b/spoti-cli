@@ -75,7 +75,7 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
             await pilot.pause()
             assert isinstance(app.screen, Browser)
             mini = app.screen.query_one("#mini-player", Static)
-            assert "Playing · Current track" in str(mini.render())
+            assert "▶ Current track" in str(mini.render())
             query = app.screen.query_one(Input)
             query.value = "night relay"
             await pilot.press("enter")
@@ -102,7 +102,7 @@ async def test_search_navigate_play_and_return(tmp_path) -> None:
             await pilot.press("enter")
             await app.workers.wait_for_complete()
             assert selected == ["spotify:track:8"]
-            assert "Playing · Night Relay 8" in str(mini.render())
+            assert "▶ Night Relay 8" in str(mini.render())
             await pilot.press("escape")
             assert isinstance(app.screen, NowPlaying)
             await pilot.pause(0.3)
@@ -225,8 +225,8 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
 
             for key, category, row, metadata in (
                 ("2", "artist", "  Relay", "Genres: rock"),
-                ("3", "album", "  Relay Live · Relay", "Year: 2025"),
-                ("4", "playlist", "  Relay Mix · Listener", "Owner: Listener"),
+                ("3", "album", "  Relay Live · Relay", "· 2025"),
+                ("4", "playlist", "  Relay Mix · Listener", "Playlist · Listener"),
             ):
                 screen.query_one("#browser-sections", OptionList).focus()
                 await pilot.press(key)
@@ -247,7 +247,8 @@ async def test_search_categories_and_metadata_details(tmp_path) -> None:
             await pilot.press("down")
             assert str(results.get_option_at_index(1).prompt) == "  Relay Archive"
             await pilot.press("enter")
-            assert "No additional metadata available." in str(detail.render())
+            # Without an owner or count, the muted line names only the kind.
+            assert str(detail.render()).splitlines() == ["Relay Archive", "Playlist"]
             await pilot.press("escape", "1")
             await app.workers.wait_for_complete()
             assert tabs.active == "track"

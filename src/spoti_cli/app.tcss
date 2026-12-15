@@ -61,10 +61,6 @@ NowPlaying {
     height: 100%;
 }
 
-#mini-player {
-    padding: 0 1;
-}
-
 #search-query {
     background: transparent;
     color: $text;
@@ -81,9 +77,18 @@ NowPlaying {
     background: transparent;
 }
 
+#search-tabs Tab {
+    color: $text-muted;
+}
+
 #search-tabs Tab.-active {
     color: $primary;
     text-style: bold;
+}
+
+#search-tabs Underline > .underline--bar {
+    color: $primary;
+    background: $border-muted;
 }
 
 #search-status, #search-shortcuts {
@@ -103,15 +108,6 @@ NowPlaying {
     border: none;
 }
 
-#search-results > .option-list--option-highlighted {
-    background: $row-highlight;
-    color: $text;
-}
-
-#mini-player {
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-}
 
 #search-detail {
     display: none;
@@ -145,10 +141,14 @@ Search.browse-tracks #detail-tracks, Search.browse-artist #artist-releases {
     border: none;
 }
 
-#detail-tracks > .option-list--option-highlighted,
-#artist-releases > .option-list--option-highlighted {
+Browser OptionList > .option-list--option-highlighted {
     background: $row-highlight;
     color: $text;
+    text-style: bold;
+}
+
+Browser OptionList > .option-list--option-hover {
+    background: $row-hover;
 }
 
 Search.browse-tracks #detail-info {
@@ -165,8 +165,8 @@ Search.browse-tracks #detail-metadata {
     width: 100%;
     height: 2;
     padding: 0;
-    color: $primary;
-    text-style: bold;
+    color: $text-muted;
+    text-style: none;
 }
 
 Browser OptionList, Browser VerticalScroll {
@@ -183,9 +183,9 @@ Browser OptionList, Browser VerticalScroll {
     color: $text-muted;
 }
 
-#detail-shortcuts {
-    color: $text-muted;
-    margin-top: 1;
+/* Key hints live in the single footer line instead. */
+#detail-shortcuts, #search-shortcuts {
+    display: none;
 }
 
 Search.show-detail #search-detail {
@@ -232,11 +232,6 @@ Library OptionList {
     border: none;
 }
 
-Library OptionList > .option-list--option-highlighted {
-    background: $row-highlight;
-    color: $text;
-}
-
 #browser-body {
     height: 1fr;
     width: 100%;
@@ -277,8 +272,8 @@ Library OptionList > .option-list--option-highlighted {
     height: 100%;
 }
 
-.browser-heading {
-    color: $text-muted;
+Library .saved-page .browser-heading {
+    color: $text;
     text-style: bold;
 }
 
@@ -301,44 +296,60 @@ Library OptionList > .option-list--option-highlighted {
     text-overflow: ellipsis;
 }
 
-#browser-sections > .option-list--option-highlighted,
-#list-playlist > .option-list--option-highlighted {
-    color: $text;
-    background: $row-highlight;
-}
-
 #status-playlist {
     height: auto;
     color: $text-muted;
     max-height: 3;
 }
 
-#browser-footer, #browser-keys {
+#browser-footer {
     height: auto;
-}
-
-#browser-time-row {
-    height: 1;
     padding: 0 1;
 }
 
-#browser-progress, #browser-progress Bar {
-    width: 1fr;
+#browser-now {
+    height: 1;
 }
 
-#browser-progress Bar > .bar--bar {
-    color: $text-muted;
-    background: $border-muted;
+#mini-player {
+    width: 1fr;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
 }
 
 #browser-time {
     width: auto;
-    margin-left: 1;
+    margin-left: 2;
+    color: $text-muted;
+}
+
+#browser-progress {
+    width: 100%;
+}
+
+#browser-progress Bar {
+    width: 1fr;
+}
+
+TrackProgress Bar > .bar--bar, TrackProgress Bar > .bar--complete {
+    color: $playing;
+    background: $border-muted;
 }
 
 #browser-keys {
-    padding: 0 1;
+    height: 1;
     color: $text-muted;
+    text-wrap: nowrap;
+    overflow: hidden;
+}
+
+Browser.compact #browser-sidebar {
+    width: 24;
+    min-width: 0;
+}
+
+Browser.tight #browser-sidebar {
+    width: 20;
 }
 
 Browser.narrow #browser-body {
@@ -406,7 +417,7 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu, Shortc
 }
 
 #playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel, #shortcut-help-panel {
-    background: transparent;
+    background: $surface;
     color: $text;
 }
 

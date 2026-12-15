@@ -93,7 +93,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         assert content.region.width > sidebar.region.width
         assert (
             str(browser.query_one("#mini-player", Static).render())
-            == "▶ Paused · Current song — Current artist"
+            == "‖ Current song · Current artist"
         )
         assert browser.query_one("#browser-progress", ProgressBar).progress == 40
 
@@ -120,7 +120,7 @@ async def test_browser_sidebar_playback_and_retained_state() -> None:
         await pilot.press("down", "p")
         await app.workers.wait_for_complete()
         assert commands == [PlaybackCommand.PLAY]
-        assert "Playing · Current song" in str(
+        assert "▶ Current song" in str(
             browser.query_one("#mini-player", Static).render()
         )
         assert rows.highlighted == 1

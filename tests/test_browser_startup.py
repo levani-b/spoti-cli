@@ -113,12 +113,12 @@ async def test_live_play_pause_and_idle_indicators_match_across_screens() -> Non
         await app.workers.wait_for_complete()
         browser = app.screen
         mini_player = browser.query_one("#mini-player", Static)
-        assert str(mini_player.render()) == "▶ Paused · Song — Artist"
+        assert str(mini_player.render()) == "‖ Song · Artist"
         await pilot.press("tab", "p")
         await app.workers.wait_for_complete()
         assert commands == [PlaybackCommand.PLAY]
         assert app.screen is browser
-        assert str(mini_player.render()) == "Ⅱ Playing · Song — Artist"
+        assert str(mini_player.render()) == "▶ Song · Artist"
 
         await pilot.press("ctrl+g")
         status = app.screen.query_one("#playback-status", Static)
@@ -128,7 +128,7 @@ async def test_live_play_pause_and_idle_indicators_match_across_screens() -> Non
         assert commands == [PlaybackCommand.PLAY, PlaybackCommand.PAUSE]
         assert str(status.render()) == "▶ Paused"
         await pilot.press("ctrl+g")
-        assert str(mini_player.render()) == "▶ Paused · Song — Artist"
+        assert str(mini_player.render()) == "‖ Song · Artist"
 
         snapshot = None
         await pilot.press("r")

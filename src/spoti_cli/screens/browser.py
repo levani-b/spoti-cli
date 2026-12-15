@@ -26,6 +26,8 @@ from ..spotify.auth import (
 )
 from ..spotify.errors import LibraryWriteUncertain, SignInRequired, SpotifyError
 from ..spotify.search import ContextTrack, SearchCategory, SearchResult
+from ..widgets.hints import Hint, HintBar
+from ..widgets.progress import TrackProgress
 from .context_menu import ContextMenu
 from .create_playlist import CreatePlaylist
 from .library import Library, OpenLibraryDetail, SavedItems, SidebarRows
@@ -36,6 +38,24 @@ from .remove_track import RemovePlaylist, RemoveTrack
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
 from .track_list import PagedOptionList, PlayingRows, TrackList, TrackOption
 
+BROWSER_HINTS = (
+    Hint("P", "play playlist", ("play_playlist",)),
+    Hint("d", "remove", ("remove_from_playlist",)),
+    Hint("a", "add", ("add_to_playlist",)),
+    Hint("f", "like", ("toggle_like",)),
+    Hint("x", "actions", ("context_menu",)),
+    Hint("c", "new playlist", ("create_playlist",)),
+    Hint("D", "remove playlist", ("remove_open_playlist",)),
+    Hint("1-4", "category", ("category(0)",)),
+    Hint("esc", "back", ("back",)),
+    Hint("tab", "focus", ("cycle_section(1)",)),
+    Hint("/", "search", ("focus_search",)),
+    Hint("p", "play/pause", ("toggle_playback",)),
+    Hint("n", "next", ("send_playback('next')",)),
+    Hint("^g", "player", ("app.pop_screen",)),
+    Hint("?", "help", ("shortcut_help",)),
+    Hint("q", "quit", ("quit",)),
+)
 SECTIONS = ("sidebar-search", "sidebar-library", "sidebar-playlists", "browser-content")
 SIDEBAR_TARGETS = ("search-query", "browser-sections", "list-playlist")
 
@@ -86,8 +106,6 @@ class Browser(Screen[None]):
         self._query_timer: Timer | None = None
         self._progress: tuple[float, float] | None = None
         self._playing_uri: str | None = None
-        self._equalizer_frame = 0
-        self._equalizer_timer = None
         self._saved: dict[str, bool] = {}
         self._saved_uncertain: set[str] = set()
         self._saved_lock = Lock()
@@ -124,20 +142,11 @@ class Browser(Screen[None]):
                 yield self.search
                 yield self.library
         with Vertical(id="browser-footer"):
-            yield MiniPlayer(self.playback)
-            with Horizontal(id="browser-time-row"):
-                yield ProgressBar(
-                    total=1,
-                    show_percentage=False,
-                    show_eta=False,
-                    id="browser-progress",
-                )
-                yield Static("— / —", id="browser-time")
-            yield Static(
-                "[Ctrl+G] Player  [Tab] Focus  [Esc] Back  [?] Help",
-                id="browser-keys",
-                markup=False,
-            )
+            with Horizontal(id="browser-now"):
+                yield MiniPlayer(self.playback)
+                yield Static("", id="browser-time")
+            yield TrackProgress(1, id="browser-progress")
+            yield HintBar(BROWSER_HINTS, id="browser-keys", lead=self._lead_hints)
 
     def on_mount(self) -> None:
         for rows in self.query(SidebarRows):
@@ -146,9 +155,6 @@ class Browser(Screen[None]):
         self.watch(self, "focused", self._highlight_focus, init=False)
         self.query_one("#search-query", Input).focus()
         self.set_interval(PROGRESS_INTERVAL, self.sync_playback)
-        self._equalizer_timer = self.set_interval(
-            0.25, self._animate_equalizer, pause=True
-        )
         self.sync_playback()
         if self.library.saved_items is not None:
             self.library.request_page(SearchCategory.PLAYLIST)
@@ -160,8 +166,6 @@ class Browser(Screen[None]):
             self.focused.refresh()
 
     def on_screen_suspend(self) -> None:
-        if self._equalizer_timer is not None:
-            self._equalizer_timer.pause()
         self._pending_library_focus = None
         self.search.pending_detail_focus = False
         self._highlight_section(None)
@@ -169,7 +173,30 @@ class Browser(Screen[None]):
             self.focused.refresh()
 
     def on_resize(self, event: Resize) -> None:
-        self.set_class(event.size.width < 48, "narrow")
+        width = event.size.width
+        self.set_class(width < 90, "compact")
+        self.set_class(width < 70, "tight")
+        self.set_class(width < 48, "narrow")
+
+    def _lead_hints(self, enabled: set[str]) -> list[tuple[str, str]]:
+        """Footer hints for the focused control, ahead of the screen's keys."""
+        focused = self.focused
+        if isinstance(focused, Input):
+            return [("enter", "search"), ("esc", "back")]
+        hints = []
+        if isinstance(focused, OptionList) and focused.option_count:
+            highlighted = (
+                focused.get_option_at_index(focused.highlighted)
+                if focused.highlighted is not None
+                else None
+            )
+            hints.append(("↑↓", "select"))
+            hints.append(
+                ("enter", "play" if isinstance(highlighted, TrackOption) else "open")
+            )
+        if self._browsing_artist():
+            hints.extend((("a", "albums"), ("s", "singles")))
+        return hints
 
     def _cancel_query(self) -> bool:
         if self._query_timer is None:
@@ -996,13 +1023,6 @@ class Browser(Screen[None]):
             elif self.search.display:
                 self.search.retry_detail_page()
 
-    def _animate_equalizer(self) -> None:
-        if self.app.screen is not self or not self.playback.is_playing:
-            return
-        self._equalizer_frame += 1
-        for rows in self.query(PlayingRows):
-            rows.advance_equalizer(self._equalizer_frame)
-
     def sync_playback(self) -> None:
         if self.app.screen_stack[-1:] != [self]:
             return
@@ -1011,14 +1031,8 @@ class Browser(Screen[None]):
         uri = track.uri if track else None
         if uri != self._playing_uri:
             self._playing_uri = uri
-            self._equalizer_frame = 0
             for rows in self.query(PlayingRows):
                 rows.show_playing(uri)
-        if self._equalizer_timer is not None:
-            if uri and self.playback.is_playing:
-                self._equalizer_timer.resume()
-            else:
-                self._equalizer_timer.pause()
         duration = track.duration if track else 0
         position = progress_sample(self.playback.position, duration)
         previous = self._progress
@@ -1032,5 +1046,5 @@ class Browser(Screen[None]):
             self.query_one("#browser-time", Static).update(
                 f"{format_time(seconds[0])} / {format_time(seconds[1])}"
                 if track
-                else "— / —"
+                else ""
             )

@@ -1,3 +1,4 @@
+from textual.content import Content
 from textual.widgets import Static
 
 from ..playback import LivePlayback
@@ -17,19 +18,35 @@ def progress_sample(position: float, duration: float) -> float:
     return int(position / PROGRESS_INTERVAL) * PROGRESS_INTERVAL
 
 
+PLAYING_ICON = "▶"
+PAUSED_ICON = "‖"
+
+
+def state_icon(is_playing: bool) -> str:
+    """The icon shows the playback state, not the action a key would take."""
+    return PLAYING_ICON if is_playing else PAUSED_ICON
+
+
 class MiniPlayer(Static):
     def __init__(self, playback: LivePlayback) -> None:
         super().__init__(id="mini-player", markup=False)
         self.playback = playback
-        self._label = ""
+        self._label: tuple[object, ...] = ()
 
     def sync(self) -> None:
         track = self.playback.track
         if track:
-            status = "Ⅱ Playing" if self.playback.is_playing else "▶ Paused"
-            label = f"{status} · {track.title} — {track.artist}"
+            label = (state_icon(self.playback.is_playing), track.title, track.artist)
         else:
-            label = self.playback.message or "No active playback"
-        if label != self._label:
-            self.update(label)
-            self._label = label
+            label = (self.playback.message or "Nothing playing",)
+        if label == self._label:
+            return
+        self._label = label
+        if track:
+            icon, title, artist = label
+            parts = [(f"{icon} ", "$playing"), title]
+            if artist:
+                parts.append((f" · {artist}", "$text-muted"))
+            self.update(Content.assemble(*parts))
+        else:
+            self.update(Content.styled(label[0], "$text-muted"))
