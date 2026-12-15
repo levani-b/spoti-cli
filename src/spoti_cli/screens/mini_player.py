@@ -18,6 +18,9 @@ def progress_sample(position: float, duration: float) -> float:
     return int(position / PROGRESS_INTERVAL) * PROGRESS_INTERVAL
 
 
+# LivePlayback reports this when nothing plays; the views say it their own way.
+NO_PLAYBACK_MESSAGE = "No active playback"
+IDLE_LABEL = "Nothing playing"
 PLAYING_ICON = "▶"
 PAUSED_ICON = "‖"
 
@@ -38,7 +41,8 @@ class MiniPlayer(Static):
         if track:
             label = (state_icon(self.playback.is_playing), track.title, track.artist)
         else:
-            label = (self.playback.message or "Nothing playing",)
+            message = self.playback.message
+            label = (IDLE_LABEL if message in ("", NO_PLAYBACK_MESSAGE) else message,)
         if label == self._label:
             return
         self._label = label

@@ -87,6 +87,38 @@ NowPlaying {
     margin-left: 3;
 }
 
+#idle-art, #idle-info {
+    display: none;
+}
+
+#idle-art {
+    height: auto;
+    margin: 1 0;
+    color: $text-muted;
+}
+
+#idle-info {
+    height: auto;
+    margin-top: 1;
+}
+
+#idle-title, #idle-hint {
+    text-align: center;
+}
+
+#idle-hint {
+    color: $text-muted;
+}
+
+/* With nothing playing, show the note and hint instead of empty track fields. */
+NowPlaying.idle #artwork-pixels, NowPlaying.idle #track-info {
+    display: none;
+}
+
+NowPlaying.idle #idle-art, NowPlaying.idle #idle-info {
+    display: block;
+}
+
 #shortcuts {
     dock: bottom;
     width: 100%;

@@ -12,7 +12,14 @@ from ..playback import FakePlayback, LivePlayback, PlaybackCommand
 from ..widgets.artwork import AlbumArtwork
 from ..widgets.hints import Hint, HintBar
 from ..widgets.progress import TrackProgress
-from .mini_player import PROGRESS_INTERVAL, format_time, progress_sample, state_icon
+from .mini_player import (
+    IDLE_LABEL,
+    NO_PLAYBACK_MESSAGE,
+    PROGRESS_INTERVAL,
+    format_time,
+    progress_sample,
+    state_icon,
+)
 
 PLAYBACK_BINDINGS = [
     Binding("p", "toggle_playback", "Play/Pause"),
@@ -32,6 +39,16 @@ PLAYER_HINTS = (
     Hint("?", "help", ("shortcut_help",)),
     Hint("q", "quit", ("quit",)),
 )
+IDLE_ART = "\n".join(
+    (
+        "   █▀▄  ",
+        "   █  ▀▄",
+        "   █    ",
+        "▄▄▄█    ",
+        "▀▀▀▀    ",
+    )
+)
+IDLE_HINT = "Start playback in Spotify, or press ctrl+g to browse"
 SHUFFLE_ICON = "⇄"
 REPEAT_ICONS = {"track": "↻¹"}
 REPEAT_ICON = "↻"
@@ -64,6 +81,10 @@ class NowPlaying(Screen[None]):
             player.border_title = "spoti-cli"
             with Vertical(id="artwork"):
                 yield AlbumArtwork(self.artwork_http, id="artwork-pixels")
+                yield Static(IDLE_ART, id="idle-art", markup=False)
+            with Vertical(id="idle-info"):
+                yield Static(IDLE_LABEL, id="idle-title", markup=False)
+                yield Static(IDLE_HINT, id="idle-hint", markup=False)
             with Vertical(id="track-info"):
                 yield Static(
                     track.title if track else "", id="track-title", markup=False
@@ -172,6 +193,7 @@ class NowPlaying(Screen[None]):
 
     def refresh_playback(self) -> None:
         track = self.playback.track
+        self.set_class(track is None, "idle")
         if (
             isinstance(self.playback, LivePlayback)
             and self.playback.snapshot is not self._shown_snapshot
@@ -188,7 +210,7 @@ class NowPlaying(Screen[None]):
             self._shown_position = -1.0
             self._shown_seconds = -1
             self._show_playback_modes()
-        status = "No active playback"
+        status = NO_PLAYBACK_MESSAGE
         if track:
             playing = self.playback.is_playing
             status = f"{state_icon(playing)} {'Playing' if playing else 'Paused'}"
@@ -201,6 +223,11 @@ class NowPlaying(Screen[None]):
                 content = content.stylize("$playing", 0, 1)
             self.query_one("#playback-status", Static).update(content)
             self._shown_status = status
+            if not track:
+                message = getattr(self.playback, "message", "")
+                if message == NO_PLAYBACK_MESSAGE:
+                    message = ""
+                self.query_one("#idle-hint", Static).update(message or IDLE_HINT)
 
         position = progress_sample(
             self.playback.position, track.duration if track else 0

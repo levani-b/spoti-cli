@@ -133,6 +133,15 @@ async def test_live_play_pause_and_idle_indicators_match_across_screens() -> Non
         snapshot = None
         await pilot.press("r")
         await app.workers.wait_for_complete()
-        assert str(mini_player.render()) == "No active playback"
+        assert str(mini_player.render()) == "Nothing playing"
         await pilot.press("ctrl+g")
         assert str(status.render()) == "No active playback"
+        player = app.screen
+        assert player.has_class("idle")
+        assert not player.query_one("#track-info").display
+        assert not player.query_one("#artwork-pixels").display
+        assert player.query_one("#idle-art").display
+        assert str(player.query_one("#idle-title").render()) == "Nothing playing"
+        assert str(player.query_one("#idle-hint").render()) == (
+            "Start playback in Spotify, or press ctrl+g to browse"
+        )
