@@ -48,7 +48,10 @@ def _launch() -> subprocess.Popen:
 
 
 async def start_desktop(
-    discover: DiscoverComputers | None, desktop: DesktopDiscovery | None = None
+    discover: DiscoverComputers | None,
+    desktop: DesktopDiscovery | None = None,
+    *,
+    launch: bool = True,
 ) -> str | None:
     """Start the Linux desktop client and return a warning if startup fails."""
     if not sys.platform.startswith("linux"):
@@ -69,6 +72,8 @@ async def start_desktop(
                 return None
         except (OSError, subprocess.SubprocessError):
             return "Could not check whether Spotify desktop is already running."
+        if not launch:
+            return None
 
         before: set[str] = set()
         discovery_warning = None
@@ -103,9 +108,12 @@ async def start_desktop(
                 desktop.running = True
                 desktop.launched_at = monotonic()
         except FileNotFoundError:
-            return "Spotify desktop was not found. The spotify command must be on PATH."
+            return (
+                "Spotify desktop was not found. The spotify command must be on PATH. "
+                "Set SPOTI_CLI_AUTOSTART=0 to stop starting it automatically."
+            )
         except OSError:
-            return "Could not launch Spotify desktop. Try opening it from Ubuntu."
+            return "Could not launch Spotify desktop. Try opening it yourself."
 
         for delay in DISCOVERY_DELAYS:
             await asyncio.sleep(delay)

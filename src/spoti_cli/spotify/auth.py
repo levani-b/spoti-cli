@@ -5,8 +5,10 @@ import json
 import os
 import secrets
 import stat
+import sys
 import tempfile
 import webbrowser
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from math import isfinite
 from pathlib import Path
@@ -15,12 +17,13 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 
-from .errors import SignInRequired, SpotifyError
+from .errors import RateLimited, SignInRequired, SpotifyError
 
 ACCOUNTS = "https://accounts.spotify.com"
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PORT = 8888
 CALLBACK_PATH = "/callback"
+SIGN_IN_TIMEOUT = 300
 REDIRECT_URI = f"http://{CALLBACK_HOST}:{CALLBACK_PORT}{CALLBACK_PATH}"
 READ_SCOPE = "user-read-playback-state"
 MODIFY_SCOPE = "user-modify-playback-state"
@@ -133,6 +136,13 @@ def retry_delay(response: httpx.Response) -> float:
     return max(1, delay) if isfinite(delay) else 30
 
 
+def _can_open_browser() -> bool:
+    # Without a display, Linux may pick a text browser that takes over the terminal.
+    return not sys.platform.startswith("linux") or any(
+        os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER")
+    )
+
+
 async def receive_code(url: str, state: str) -> str:
     result = asyncio.get_running_loop().create_future()
     connections = set()
@@ -187,11 +197,10 @@ async def receive_code(url: str, state: str) -> str:
             handle, CALLBACK_HOST, CALLBACK_PORT
         ) as server:
             try:
-                async with asyncio.timeout(120):
-                    if not await asyncio.to_thread(webbrowser.open, url):
-                        raise SpotifyError(
-                            "Could not open a browser for Spotify sign-in."
-                        )
+                async with asyncio.timeout(SIGN_IN_TIMEOUT):
+                    # The app also shows the link, in case no browser opens here.
+                    if _can_open_browser():
+                        await asyncio.to_thread(webbrowser.open, url)
                     return await result
             finally:
                 server.close()
@@ -205,6 +214,9 @@ async def receive_code(url: str, state: str) -> str:
         ) from None
 
 
+ShowLink = Callable[[str, Callable[[], None]], Callable[[], None]]
+
+
 class SpotifyAuth:
     def __init__(
         self, http: httpx.AsyncClient, client_id: str, store: TokenStore
@@ -215,6 +227,8 @@ class SpotifyAuth:
         self._tokens: Tokens | None = None
         self._lock = asyncio.Lock()
         self._refreshing: asyncio.Task[Tokens] | None = None
+        # Shows the sign-in link and returns a function that hides it again.
+        self.show_link: ShowLink | None = None
 
     async def finish_refresh(self, timeout: float | None = None) -> None:
         """Wait for a refresh whose caller was cancelled, so its tokens are saved."""
@@ -240,7 +254,7 @@ class SpotifyAuth:
                 "code_challenge_method": "S256",
                 "code_challenge": challenge,
             }
-            code = await receive_code(
+            code = await self._wait_for_code(
                 f"{ACCOUNTS}/authorize?{urlencode(params)}", state
             )
             await self._exchange(
@@ -251,6 +265,25 @@ class SpotifyAuth:
                     "code_verifier": verifier,
                 }
             )
+
+    async def _wait_for_code(self, url: str, state: str) -> str:
+        waiting = asyncio.create_task(receive_code(url, state))
+        cancelled = False
+
+        def cancel() -> None:
+            nonlocal cancelled
+            cancelled = waiting.cancel()
+
+        hide = self.show_link(url, cancel) if self.show_link is not None else None
+        try:
+            return await waiting
+        except asyncio.CancelledError:
+            if not cancelled:
+                raise
+            raise SpotifyError("Spotify sign-in was cancelled.") from None
+        finally:
+            if hide is not None:
+                hide()
 
     def has_scopes(self, *scopes: str) -> bool:
         tokens = self._tokens or self.store.load()
@@ -325,6 +358,12 @@ class SpotifyAuth:
             )
         except httpx.RequestError:
             raise SpotifyError("Cannot reach Spotify Accounts.") from None
+        if response.status_code == 429:
+            raise RateLimited(retry_delay(response))
+        if response.status_code >= 500:
+            raise SpotifyError(
+                "Spotify sign-in is temporarily unavailable. Try again shortly."
+            )
         try:
             data = response.json()
             if not isinstance(data, dict):

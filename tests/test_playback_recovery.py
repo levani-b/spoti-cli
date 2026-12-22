@@ -289,7 +289,7 @@ async def test_rejected_targeted_play_does_not_transfer_or_retry_again(
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         playback = LivePlayback(send=client_factory(http).send_command)
         assert not await playback.play_track(TRACK)
-        assert "could not start playback on the Ubuntu device" in playback.message
+        assert "could not start playback on this computer" in playback.message
     assert calls == [PLAY, DEVICES, PLAY]
 
 
@@ -310,7 +310,7 @@ async def test_stale_baseline_does_not_select_a_new_remote_computer(
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         playback = LivePlayback(send=client_factory(http, desktop).send_command)
         assert not await playback.play_track(TRACK)
-        assert "Ubuntu Spotify device is not available" in playback.message
+        assert "Spotify on this computer is not available" in playback.message
     assert calls == [PLAY, DEVICES, DEVICES, DEVICES]
 
 

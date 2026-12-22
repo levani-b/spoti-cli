@@ -624,7 +624,7 @@ class SpotifyClient:
                 )
             except NoActiveDevice:
                 raise SpotifyError(
-                    "Spotify could not start playback on the Ubuntu device. Try again when it is ready."
+                    "Spotify could not start playback on this computer. Try again when it is ready."
                 ) from None
 
     async def _recover_device(
@@ -666,7 +666,7 @@ class SpotifyClient:
                 candidates = self._computer_ids(named)
                 if not candidates:
                     raise SpotifyError(
-                        "The Ubuntu Spotify device is restricted or unavailable."
+                        "Spotify on this computer is restricted or unavailable."
                     )
             elif desktop.device_id is not None:
                 candidates = self._computer_ids(devices) & {desktop.device_id}
@@ -691,7 +691,7 @@ class SpotifyClient:
                 "Could not check Spotify devices in time. Try playing again."
             ) from None
         raise SpotifyError(
-            "The Ubuntu Spotify device is not available yet. Check Spotify and try again."
+            "Spotify on this computer is not available yet. Check Spotify and try again."
         )
 
     async def _api_request(

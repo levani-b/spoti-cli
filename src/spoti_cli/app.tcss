@@ -489,13 +489,13 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu, Shortc
     height: 3;
 }
 
-#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel, #shortcut-help-panel {
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #sign-in-dialog, #context-menu-panel, #shortcut-help-panel {
     background: $surface;
     color: $text;
 }
 
 .sidebar-section.active-section, #browser-content.active-section,
-#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #context-menu-panel, #shortcut-help-panel {
+#playlist-picker-panel, #remove-dialog, #create-playlist-dialog, #sign-in-dialog, #context-menu-panel, #shortcut-help-panel {
     border: round $border;
     border-title-color: $border;
 }
@@ -556,4 +556,28 @@ PlaylistPicker, RemoveTrack, RemovePlaylist, CreatePlaylist, ContextMenu, Shortc
     padding: 0 1;
     overflow-x: hidden;
     scrollbar-size-vertical: 0;
+}
+
+SignIn {
+    align: center middle;
+}
+
+#sign-in-dialog {
+    width: 80;
+    max-width: 100%;
+    height: auto;
+    padding: 0 1;
+}
+
+#sign-in-dialog Static {
+    height: auto;
+}
+
+#sign-in-link {
+    margin: 1 0;
+    color: $primary;
+}
+
+#sign-in-keys {
+    color: $text-muted;
 }

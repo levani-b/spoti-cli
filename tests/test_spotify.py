@@ -15,6 +15,7 @@ from spoti_cli import playback as playback_module
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback, PlaybackCommand
 from spoti_cli.screens.shortcut_help import ShortcutHelp
+from spoti_cli.screens.sign_in import SignIn
 from spoti_cli.spotify import auth as auth_module
 from spoti_cli.spotify.auth import REDIRECT_URI, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import PLAYER_URL, SpotifyClient
@@ -49,6 +50,7 @@ async def test_loopback_ignores_invalid_path_and_state(monkeypatch) -> None:
 
     monkeypatch.setattr(auth_module.asyncio, "start_server", ephemeral_server)
     monkeypatch.setattr(auth_module.webbrowser, "open", open_browser)
+    monkeypatch.setenv("BROWSER", "test")
     assert await auth_module.receive_code(
         "https://accounts.spotify.com/authorize", "expected"
     ) == ("approved")
@@ -139,6 +141,90 @@ def rotating_accounts(started=None, release=None):
         return httpx.Response(200, json=body)
 
     return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+
+@pytest.mark.parametrize(
+    ("response", "kind", "message"),
+    [
+        (httpx.Response(503, text="<html>"), SpotifyError, "temporarily unavailable"),
+        (httpx.Response(429, headers={"Retry-After": "7"}), RateLimited, "rate limit"),
+        (
+            httpx.Response(400, json={"error": "invalid_client"}),
+            SpotifyError,
+            "Check your app settings",
+        ),
+    ],
+)
+async def test_accounts_failures_keep_tokens(tmp_path, response, kind, message) -> None:
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("expired", "refresh", time() - 1))
+    transport = httpx.MockTransport(lambda _: response)
+    async with httpx.AsyncClient(transport=transport) as http:
+        with pytest.raises(kind, match=message) as error:
+            await SpotifyAuth(http, "client-id", store).access_token()
+    if kind is RateLimited:
+        assert error.value.retry_after == 7
+    assert store.load().refresh_token == "refresh"
+
+
+@pytest.mark.parametrize("start", ["player", "browser"])
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_sign_in_shows_link_and_can_be_cancelled(
+    tmp_path, monkeypatch, start, cancel
+) -> None:
+    approved = asyncio.Event()
+    links = []
+
+    async def callback(url, state):
+        links.append(url)
+        await approved.wait()
+        return "code"
+
+    def respond(request):
+        if request.url.host == "accounts.spotify.com":
+            return httpx.Response(
+                200,
+                json={"access_token": "a", "refresh_token": "r", "expires_in": 3600},
+            )
+        return player_response()
+
+    monkeypatch.setattr(auth_module, "receive_code", callback)
+    store = TokenStore("client-id", tmp_path / "tokens")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        auth = SpotifyAuth(http, "client-id", store)
+        client = SpotifyClient(http, auth)
+        app = SpotiApp(LivePlayback(client.get_playback, auth.sign_in))
+        auth.show_link = app.show_sign_in_link
+        async with app.run_test(size=(60, 24)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.press("ctrl+g" if start == "player" else "tab")
+            origin, focused = app.screen, app.screen.focused
+            await pilot.press("r")
+            await pilot.pause()
+            dialog = app.screen
+            assert isinstance(dialog, SignIn)
+            link = dialog.query_one("#sign-in-link", Static)
+            assert str(link.render()) == links[0]
+            assert dialog.query_one("#sign-in-dialog").region.width <= 60
+            await pilot.press("c")
+            assert app.clipboard == links[0]
+            if cancel:
+                await pilot.press("escape")
+            else:
+                approved.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            assert app.screen is origin and origin.focused is focused
+            if cancel:
+                assert "cancelled" in app.playback.message
+                assert app.playback.needs_sign_in
+                await pilot.press("r")  # Signing in again still works.
+                await pilot.pause()
+                assert isinstance(app.screen, SignIn)
+                approved.set()
+                await app.workers.wait_for_complete()
+            assert app.playback.track.title == "Track"
+            assert not app.playback.needs_sign_in
 
 
 async def test_second_copy_uses_tokens_saved_by_the_first(tmp_path) -> None:

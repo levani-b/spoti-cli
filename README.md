@@ -98,8 +98,16 @@ Tip: inside the clone, `uv tool install --editable .` makes the `spoti-cli` comm
  
 You only sign in once. Tokens are stored privately under `~/.local/state/spoti-cli/`, and later runs connect automatically.
  
-With `SPOTIFY_CLIENT_ID` configured, the Browser is the startup screen. On Linux, Spoti CLI attempts to start the Spotify desktop client if it is not already running.
+With `SPOTIFY_CLIENT_ID` configured, the Browser is the startup screen. On Linux, Spoti CLI attempts to start the Spotify desktop client if it is not already running. To turn that off, set `SPOTI_CLI_AUTOSTART=0` in your shell config.
  
+### Signing in over SSH
+
+Forward the sign-in port when you connect, then open the link that Spoti CLI shows in the browser on your own computer:
+
+```bash
+ssh -L 8888:127.0.0.1:8888 your-server
+```
+
 ### Troubleshooting
  
 - **"INVALID_CLIENT: Invalid redirect URI"**: the redirect URI in your Spotify app doesn't exactly match `http://127.0.0.1:8888/callback`.

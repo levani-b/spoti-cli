@@ -16,6 +16,7 @@ from .screens.library import SavedItems
 from .screens.now_playing import NowPlaying
 from .screens.search import ArtistReleases, CatalogSearch, ContextTracks
 from .screens.shortcut_help import ShortcutHelp
+from .screens.sign_in import SignIn
 from .spotify.auth import SpotifyAuth, TokenStore
 from .spotify.client import SpotifyClient
 from .spotify.desktop import DesktopDiscovery, start_desktop
@@ -103,6 +104,22 @@ class SpotiApp(App[None]):
             )
         )
 
+    def show_sign_in_link(
+        self, url: str, cancel: Callable[[], None]
+    ) -> Callable[[], None]:
+        dialog = SignIn(url)
+
+        def closed(completed: bool | None) -> None:
+            if not completed:
+                cancel()
+
+        def hide() -> None:
+            if self.screen_stack[-1:] == [dialog]:
+                dialog.dismiss(True)
+
+        self.push_screen(dialog, closed)
+        return hide
+
     def open_browser(self) -> None:
         browser = self.get_screen("browser", Browser)
         self.push_screen(browser)
@@ -119,6 +136,7 @@ def main() -> None:
 
 async def run_live() -> None:
     client_id = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
+    autostart = os.environ.get("SPOTI_CLI_AUTOSTART", "1").strip() != "0"
     async with httpx.AsyncClient(timeout=httpx.Timeout(8, connect=3)) as http:
         playback = LivePlayback()
         search_catalog = None
@@ -145,17 +163,22 @@ async def run_live() -> None:
             saved_items = client.get_saved_items
             discover_computers = client.get_computer_device_ids
         try:
-            await SpotiApp(
+            app = SpotiApp(
                 playback,
                 search_catalog,
                 context_tracks,
                 artist_releases,
                 saved_items,
-                desktop_startup=lambda: start_desktop(discover_computers, desktop),
+                desktop_startup=lambda: start_desktop(
+                    discover_computers, desktop, launch=autostart
+                ),
                 playlist_client=client,
                 likes_client=client,
                 artwork_http=http,
-            ).run_async()
+            )
+            if auth is not None:
+                auth.show_link = app.show_sign_in_link
+            await app.run_async()
         finally:
             if auth is not None:
                 await auth.finish_refresh(timeout=3)

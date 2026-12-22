@@ -79,6 +79,19 @@ async def test_missing_executable_and_spawn_failure(commands, failure, message) 
     assert message in await desktop.start_desktop(None)
 
 
+@pytest.mark.parametrize("running", [False, True])
+async def test_autostart_can_be_turned_off(commands, running) -> None:
+    check, launch, _ = commands
+    check.return_value = subprocess.CompletedProcess([], 0 if running else 1)
+    discover = AsyncMock()
+    evidence = desktop.DesktopDiscovery("linux")
+    assert await desktop.start_desktop(discover, evidence, launch=False) is None
+    # Knowing that Spotify runs here still helps playback find this computer.
+    assert evidence.running is running
+    launch.assert_not_called()
+    discover.assert_not_awaited()
+
+
 async def test_early_process_exit(commands) -> None:
     _, _, process = commands
     process.poll.return_value = 1
