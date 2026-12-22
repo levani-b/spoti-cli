@@ -16,6 +16,7 @@ The app is a Python package in `src/spoti_cli/`, built with Textual.
 - `uv run --locked spoti-cli` starts the app.
 - `uv run --locked pytest` runs all tests. The full run takes a few minutes, so run single files, such as `uv run --locked pytest tests/test_spotify.py`, while working.
 - `uv run --locked ruff check .` lints the code, and `uv run --locked ruff format .` formats it.
+- GitHub runs the same lint, format, and test checks on every push and pull request.
 - After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock` with it.
 
 ## Coding Style & Naming Conventions

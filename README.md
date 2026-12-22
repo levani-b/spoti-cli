@@ -162,3 +162,8 @@ Press `?` for the in-app list of shortcuts available in the current screen and c
 - `r` — Connect to Spotify, retry, or refresh the open library list
 - `q` — Quit
  
+
+
+## License
+
+[MIT](LICENSE)
