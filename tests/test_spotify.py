@@ -18,7 +18,7 @@ from spoti_cli.screens.shortcut_help import ShortcutHelp
 from spoti_cli.spotify import auth as auth_module
 from spoti_cli.spotify.auth import REDIRECT_URI, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import PLAYER_URL, SpotifyClient
-from spoti_cli.spotify.errors import RateLimited, SignInRequired
+from spoti_cli.spotify.errors import RateLimited, SignInRequired, SpotifyError
 from spoti_cli.theme import TEXT_MUTED
 from spoti_cli.widgets.artwork import AlbumArtwork
 
@@ -116,6 +116,91 @@ async def test_invalid_refresh_token_requires_sign_in(tmp_path) -> None:
         with pytest.raises(SignInRequired):
             await SpotifyAuth(http, "client-id", store).access_token()
     assert store.load() is None
+
+
+def rotating_accounts(started=None, release=None):
+    """Replace the refresh token on every use and reject the previous one."""
+    valid, count = "refresh-0", 0
+
+    async def respond(request):
+        nonlocal valid, count
+        if parse_qs(request.content.decode())["refresh_token"] != [valid]:
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        count += 1
+        valid = f"refresh-{count}"
+        body = {
+            "access_token": f"access-{count}",
+            "refresh_token": valid,
+            "expires_in": 3600,
+        }
+        if started is not None:
+            started.set()
+            await release.wait()
+        return httpx.Response(200, json=body)
+
+    return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+
+async def test_second_copy_uses_tokens_saved_by_the_first(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("access-0", "refresh-0", time() + 3000))
+    async with rotating_accounts() as http:
+        first, second = (SpotifyAuth(http, "client-id", store) for _ in range(2))
+        assert await first.access_token() == await second.access_token() == "access-0"
+        assert await first.access_token(rejected="access-0") == "access-1"
+        assert await second.access_token(rejected="access-0") == "access-1"
+        assert await second.access_token(rejected="access-1") == "access-2"
+    assert store.load().refresh_token == "refresh-2"
+
+
+async def test_rejected_refresh_keeps_tokens_saved_meanwhile(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("old", "old-refresh", time() - 1))
+
+    def respond(_):
+        # Another copy saves its tokens while this request is on its way.
+        store.save(Tokens("other", "other-refresh", time() + 3600))
+        return httpx.Response(400, json={"error": "invalid_grant"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        assert await SpotifyAuth(http, "client-id", store).access_token() == "other"
+    assert store.load().refresh_token == "other-refresh"
+
+
+async def test_cancelled_refresh_still_saves_new_tokens(tmp_path) -> None:
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("access-0", "refresh-0", time() - 1))
+    started, release = asyncio.Event(), asyncio.Event()
+    async with rotating_accounts(started, release) as http:
+        auth = SpotifyAuth(http, "client-id", store)
+        caller = asyncio.create_task(auth.access_token())
+        await started.wait()
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        following = asyncio.create_task(auth.access_token())
+        await asyncio.sleep(0)
+        release.set()
+        assert await following == "access-1"
+    assert store.load().refresh_token == "refresh-1"
+
+
+async def test_failed_save_keeps_new_tokens_in_memory(tmp_path, monkeypatch) -> None:
+    store = TokenStore("client-id", tmp_path / "tokens")
+    store.save(Tokens("access-0", "refresh-0", time() - 1))
+
+    def fail(_):
+        raise SpotifyError("Cannot save the private Spotify token store.")
+
+    async with rotating_accounts() as http:
+        auth = SpotifyAuth(http, "client-id", store)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "save", fail)
+            with pytest.raises(SpotifyError, match="Cannot save"):
+                await auth.access_token()
+        assert await auth.access_token() == "access-1"
+        assert await auth.access_token(rejected="access-1") == "access-2"
+    assert store.load().refresh_token == "refresh-2"
 
 
 async def test_live_screen_renders_mocked_playback_and_errors(

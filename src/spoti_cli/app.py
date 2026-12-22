@@ -127,6 +127,7 @@ async def run_live() -> None:
         saved_items = None
         discover_computers = None
         client = None
+        auth = None
         desktop = (
             DesktopDiscovery(socket.gethostname())
             if sys.platform.startswith("linux")
@@ -143,14 +144,18 @@ async def run_live() -> None:
             artist_releases = client.get_artist_releases
             saved_items = client.get_saved_items
             discover_computers = client.get_computer_device_ids
-        await SpotiApp(
-            playback,
-            search_catalog,
-            context_tracks,
-            artist_releases,
-            saved_items,
-            desktop_startup=lambda: start_desktop(discover_computers, desktop),
-            playlist_client=client,
-            likes_client=client,
-            artwork_http=http,
-        ).run_async()
+        try:
+            await SpotiApp(
+                playback,
+                search_catalog,
+                context_tracks,
+                artist_releases,
+                saved_items,
+                desktop_startup=lambda: start_desktop(discover_computers, desktop),
+                playlist_client=client,
+                likes_client=client,
+                artwork_http=http,
+            ).run_async()
+        finally:
+            if auth is not None:
+                await auth.finish_refresh(timeout=3)

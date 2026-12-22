@@ -53,6 +53,10 @@ class Tokens:
     scope: str = READ_SCOPE
 
 
+class _RefreshRejected(SignInRequired):
+    """Spotify no longer accepts the refresh token that was sent."""
+
+
 class TokenStore:
     def __init__(self, client_id: str, directory: Path | None = None) -> None:
         directory = directory or Path.home() / ".local/state/spoti-cli"
@@ -201,9 +205,16 @@ class SpotifyAuth:
         self.store = store
         self._tokens: Tokens | None = None
         self._lock = asyncio.Lock()
+        self._refreshing: asyncio.Task[Tokens] | None = None
+
+    async def finish_refresh(self, timeout: float | None = None) -> None:
+        """Wait for a refresh whose caller was cancelled, so its tokens are saved."""
+        if self._refreshing is not None and not self._refreshing.done():
+            await asyncio.wait({self._refreshing}, timeout=timeout)
 
     async def sign_in(self) -> None:
         async with self._lock:
+            await self.finish_refresh()
             verifier = secrets.token_urlsafe(64)
             challenge = (
                 base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -249,6 +260,7 @@ class SpotifyAuth:
         playlist_edit_scopes: tuple[str, ...] = (),
     ) -> str:
         async with self._lock:
+            await self.finish_refresh()
             tokens = self._tokens or self.store.load()
             if tokens is None:
                 raise SignInRequired("Connect your Spotify account.")
@@ -278,14 +290,13 @@ class SpotifyAuth:
                 raise SignInRequired(
                     "Spotify needs permission to read your saved library."
                 )
-            if tokens.expires_at > time() + 30 and tokens.access_token != rejected:
+            if self._usable(tokens, rejected):
                 self._tokens = tokens
                 return tokens.access_token
-            tokens = await self._exchange(
-                {"grant_type": "refresh_token", "refresh_token": tokens.refresh_token},
-                tokens.refresh_token,
-                tokens.scope,
-            )
+            # Spotify may replace the refresh token as soon as it gets the request, so
+            # cancelling the caller must not discard the response.
+            self._refreshing = asyncio.create_task(self._refresh(tokens, rejected))
+            tokens = await asyncio.shield(self._refreshing)
             if not set(playlist_edit_scopes).issubset(tokens.scope.split()):
                 raise SignInRequired("Spotify needs permission to edit playlists.")
             if read_recent and RECENT_SCOPE not in tokens.scope.split():
@@ -314,6 +325,41 @@ class SpotifyAuth:
                 )
             return tokens.access_token
 
+    @staticmethod
+    def _usable(tokens: Tokens, rejected: str | None) -> bool:
+        return tokens.expires_at > time() + 30 and tokens.access_token != rejected
+
+    def _saved_tokens(self) -> Tokens | None:
+        try:
+            return self.store.load()
+        except SpotifyError:
+            return None
+
+    async def _refresh(self, tokens: Tokens, rejected: str | None) -> Tokens:
+        # Another running copy of the app may have refreshed and saved newer tokens.
+        saved = self._saved_tokens()
+        if saved is not None and saved.expires_at > tokens.expires_at:
+            tokens = saved
+        while not self._usable(tokens, rejected):
+            try:
+                return await self._exchange(
+                    {
+                        "grant_type": "refresh_token",
+                        "refresh_token": tokens.refresh_token,
+                    },
+                    tokens.refresh_token,
+                    tokens.scope,
+                )
+            except _RefreshRejected:
+                saved = self._saved_tokens()
+                if saved is None or saved.refresh_token == tokens.refresh_token:
+                    self._tokens = None
+                    self.store.clear()
+                    raise
+                tokens = saved
+        self._tokens = tokens
+        return tokens
+
     async def _exchange(
         self, form: dict[str, str], refresh_token: str = "", scope: str = SCOPE
     ) -> Tokens:
@@ -332,9 +378,7 @@ class SpotifyAuth:
                 and response.status_code == 400
                 and data.get("error") == "invalid_grant"
             ):
-                self._tokens = None
-                self.store.clear()
-                raise SignInRequired("Spotify authorization expired. Sign in again.")
+                raise _RefreshRejected("Spotify authorization expired. Sign in again.")
             if not response.is_success:
                 raise SpotifyError(
                     "Spotify rejected authorization. Check your app settings."
@@ -354,6 +398,7 @@ class SpotifyAuth:
             tokens = Tokens(access, refresh, time() + int(data["expires_in"]), scope)
         except (TypeError, ValueError, KeyError, OverflowError):
             raise SpotifyError("Spotify returned an invalid token response.") from None
-        self.store.save(tokens)
+        # Keep the new tokens in memory even if saving them fails.
         self._tokens = tokens
+        self.store.save(tokens)
         return tokens

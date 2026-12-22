@@ -183,7 +183,7 @@ class PlaylistPicker(ModalScreen[str | None]):
                 self._uncertain.add(uri)
             self._show_error(error)
         else:
-            self.notify(f"Added to {self._choices[uri]}.", timeout=3)
+            self.notify(f"Added to {self._choices[uri]}.", timeout=3, markup=False)
             self.dismiss(uri)
             return
         self._submitting = False

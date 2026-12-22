@@ -6,6 +6,7 @@ import httpx
 import pytest
 from textual.color import Color
 from textual.widgets import Input, OptionList, Static
+from textual.widgets._toast import Toast
 
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback
@@ -211,6 +212,30 @@ async def test_picker_paginates_filters_and_submits_once(make_client) -> None:
                 and original.highlighted == 1
             )
     assert offsets == ["0", "20"]
+
+
+@pytest.mark.parametrize("name", ["lofi [/beats]", "Mix [chill]"])
+async def test_added_message_shows_brackets_in_playlist_names(
+    make_client, name
+) -> None:
+    def respond(request):
+        if request.method == "POST":
+            return httpx.Response(201, json={"snapshot_id": "new"})
+        if request.url.path == "/v1/me":
+            return httpx.Response(200, json={"id": "me"})
+        return playlists([entry("owned", name)])
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        app = SpotiApp()
+        async with app.run_test(notifications=True) as pilot:
+            app.push_screen(PlaylistPicker(make_client(http), TRACK.uri))
+            await pilot.pause()
+            await app.workers.wait_for_complete()
+            await pilot.press("enter")
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            toast = app.screen.query_one(Toast)
+            assert str(toast.render()) == f"Added to {name}."
 
 
 async def test_successful_add_refreshes_the_open_destination(make_client) -> None:
