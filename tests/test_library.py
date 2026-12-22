@@ -12,9 +12,11 @@ from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback
 from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.now_playing import NowPlaying
+from spoti_cli.screens.track_list import TrackList
 from spoti_cli.spotify import auth as auth_module
 from spoti_cli.spotify.auth import LIBRARY_SCOPE, SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import SpotifyClient
+from spoti_cli.spotify.errors import SpotifyError
 from spoti_cli.spotify.search import (
     ContextTrack,
     LibraryPage,
@@ -377,3 +379,85 @@ async def test_open_library_list_once_then_down(
             active[1:]
         ]
         assert browser.query_one(active).styles.border_top[1] == Color.parse(GOLD)
+
+
+async def open_section(pilot, selection: str) -> None:
+    pilot.app.screen.query_one("#browser-sections", OptionList).focus()
+    await pilot.press("home", *["down"] * selection.count("v"), "enter")
+    await pilot.pause()
+
+
+async def test_recently_played_reloads_each_time_it_opens() -> None:
+    plays = ["first"]
+    fail = False
+
+    async def saved_items(category, offset):
+        if category is not SearchCategory.RECENT:
+            return LibraryPage([], None)
+        assert offset == 0
+        if fail:
+            raise SpotifyError("Offline.")
+        return LibraryPage(
+            [SearchResult(name, "Artist", f"spotify:track:{name}") for name in plays],
+            None,
+        )
+
+    app = SpotiApp(LivePlayback(), saved_items=saved_items)
+    async with app.run_test() as pilot:
+        await open_section(pilot, "vv")
+        await app.workers.wait_for_complete()
+        rows = app.screen.query_one("#list-recent", TrackList)
+        assert [track.result.name for track in rows.tracks] == ["first"]
+
+        plays.insert(0, "second")
+        await open_section(pilot, "")
+        await open_section(pilot, "vv")
+        await app.workers.wait_for_complete()
+        assert [track.result.name for track in rows.tracks] == ["second", "first"]
+        assert rows.highlighted == 1
+
+        fail = True
+        await open_section(pilot, "")
+        await open_section(pilot, "vv")
+        await app.workers.wait_for_complete()
+        assert [track.result.name for track in rows.tracks] == ["second", "first"]
+        status = app.screen.query_one("#status-recent", Static)
+        assert "Offline. [r] Retry" in str(status.render())
+
+        fail = False
+        plays.insert(0, "third")
+        await pilot.press("r")
+        await app.workers.wait_for_complete()
+        assert [track.result.name for track in rows.tracks][0] == "third"
+
+
+async def test_liked_songs_load_after_a_change_discards_the_first_page() -> None:
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def saved_items(category, offset):
+        if category is not SearchCategory.TRACK:
+            return LibraryPage([], None)
+        started.set()
+        await release.wait()
+        return LibraryPage(
+            [
+                SearchResult("Kept", "Artist", "spotify:track:kept"),
+                SearchResult("Removed", "Artist", "spotify:track:removed"),
+            ],
+            None,
+        )
+
+    app = SpotiApp(LivePlayback(), saved_items=saved_items)
+    async with app.run_test() as pilot:
+        await open_section(pilot, "")
+        await asyncio.wait_for(started.wait(), 2)
+        library = app.screen.library
+        library.saved_item_changed(SearchCategory.TRACK, "spotify:track:removed", False)
+        await open_section(pilot, "v")
+        release.set()
+        await app.workers.wait_for_complete()
+
+        await open_section(pilot, "")
+        await app.workers.wait_for_complete()
+        rows = app.screen.query_one("#list-track", TrackList)
+        assert [track.result.name for track in rows.tracks] == ["Kept"]

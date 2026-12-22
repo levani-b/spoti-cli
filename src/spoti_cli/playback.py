@@ -74,7 +74,10 @@ class LivePlayback:
         self.message = (
             "Connecting to Spotify…" if fetch else "Set SPOTIFY_CLIENT_ID to connect."
         )
+        # Any feature may set this to make r open sign-in. Playback keeps working until
+        # one of its own requests needs authorization.
         self.needs_sign_in = False
+        self._signed_out = False
         self._measured_at = 0.0
         self._retry_at = 0.0
         self._lock = asyncio.Lock()
@@ -105,12 +108,13 @@ class LivePlayback:
     async def _refresh(self, interactive: bool = False) -> bool:
         if self.fetch is None or monotonic() < self._retry_at:
             return False
-        if self.needs_sign_in and not interactive:
+        if self._signed_out and not interactive:
             return False
         try:
-            if self.needs_sign_in and self.sign_in is not None:
+            if interactive and self.needs_sign_in and self.sign_in is not None:
                 await self.sign_in()
                 self.needs_sign_in = False
+                self._signed_out = False
             self.snapshot = await self.fetch()
             self._measured_at = monotonic()
             self.message = "" if self.snapshot else "No active playback"
@@ -141,7 +145,7 @@ class LivePlayback:
         track_uri: str | ContextPlayback | None = None,
     ) -> bool:
         async with self._lock:
-            if self.send is None or self.needs_sign_in or monotonic() < self._retry_at:
+            if self.send is None or self._signed_out or monotonic() < self._retry_at:
                 return False
             if self._needs_refresh and not await self._refresh():
                 return False
@@ -272,6 +276,7 @@ class LivePlayback:
         self.message = str(error)
         if isinstance(error, SignInRequired):
             self.needs_sign_in = True
+            self._signed_out = True
         if isinstance(error, RateLimited):
             self._retry_at = monotonic() + error.retry_after
 

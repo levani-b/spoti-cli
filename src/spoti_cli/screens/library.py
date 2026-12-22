@@ -116,7 +116,7 @@ class Library(Vertical):
         self._refresh_playlists_pending = False
         self._removed_playlist_uris: set[str] = set()
         self._unsaved_uris: set[str] = set()
-        self._saved_dirty: set[SearchCategory] = set()
+        self._reload: set[SearchCategory] = set()
         self._saved_revision = {
             category: 0 for category in (SearchCategory.TRACK, SearchCategory.ALBUM)
         }
@@ -148,7 +148,13 @@ class Library(Vertical):
         self.category = category
         for section in CATEGORIES:
             self.query_one(f"#saved-{section}").display = section is category
-        if category not in self._visited or category in self._saved_dirty:
+        if (
+            category is SearchCategory.RECENT
+            and category in self._visited
+            and category not in self._loading
+        ):
+            self._reload.add(category)
+        if category not in self._visited or category in self._reload:
             self.request_page()
         return category in self._loading
 
@@ -169,7 +175,7 @@ class Library(Vertical):
         self._saved_revision[category] += 1
         if saved:
             self._unsaved_uris.discard(uri)
-            self._saved_dirty.add(category)
+            self._reload.add(category)
             return
 
         self._unsaved_uris.add(uri)
@@ -182,7 +188,7 @@ class Library(Vertical):
             items.pop(index)
             rows.remove_track(index)
         else:
-            self._replace_saved_items(category, [*items[:index], *items[index + 1 :]])
+            self._replace_items(category, [*items[:index], *items[index + 1 :]])
         if self._offsets[category] is not None:
             self._offsets[category] -= 1
         if not self._items[category]:
@@ -192,14 +198,14 @@ class Library(Vertical):
 
     def request_page(self, category: SearchCategory | None = None) -> None:
         category = category or self.category
-        reload_saved = category in self._saved_dirty
-        offset = 0 if reload_saved else self._offsets[category]
+        reload = category in self._reload
+        offset = 0 if reload else self._offsets[category]
         if offset is None or category in self._loading:
             return
         self._visited.add(category)
         self._loading.add(category)
         self._failed.discard(category)
-        self._load_page(category, offset, reload_saved)
+        self._load_page(category, offset, reload)
 
     def refresh_playlists(self, created: SearchResult | None = None) -> None:
         category = SearchCategory.PLAYLIST
@@ -301,7 +307,7 @@ class Library(Vertical):
 
     @work
     async def _load_page(
-        self, category: SearchCategory, offset: int, reload_saved: bool
+        self, category: SearchCategory, offset: int, reload: bool
     ) -> None:
         revision = self._saved_revision.get(category)
         status = (
@@ -336,23 +342,26 @@ class Library(Vertical):
             if revision != self._saved_revision[category]:
                 if self.display and self.category is category:
                     self.request_page(category)
+                else:
+                    # This page was discarded, so load it when the list is next opened.
+                    self._visited.discard(category)
                 return
             page = LibraryPage(
                 [item for item in page.items if item.uri not in self._unsaved_uris],
                 page.next_offset,
             )
-            if reload_saved:
-                self._replace_saved_items(category, page.items)
-                self._saved_dirty.discard(category)
+        if reload:
+            self._replace_items(category, page.items)
+            self._reload.discard(category)
 
         self._offsets[category] = page.next_offset
         start = len(self._items[category])
         rows = self.rows(category)
         if category is SearchCategory.PLAYLIST:
             self._append_playlists(page.items)
-        elif not reload_saved:
+        elif not reload:
             self._items[category].extend(page.items)
-        if isinstance(rows, TrackList) and not reload_saved:
+        if isinstance(rows, TrackList) and not reload:
             rows.append_tracks(
                 [
                     ContextTrack(index, item, item.duration_ms)
@@ -360,7 +369,7 @@ class Library(Vertical):
                 ]
             )
         elif (
-            not reload_saved
+            not reload
             and not isinstance(rows, TrackList)
             and category is not SearchCategory.PLAYLIST
         ):
@@ -387,7 +396,7 @@ class Library(Vertical):
         else:
             self.post_message(self.PageFinished(category))
 
-    def _replace_saved_items(
+    def _replace_items(
         self, category: SearchCategory, items: list[SearchResult]
     ) -> None:
         rows = self.rows(category)

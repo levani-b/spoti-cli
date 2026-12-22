@@ -5,7 +5,13 @@ from time import monotonic, time
 import httpx
 import pytest
 
-from spoti_cli.playback import ContextPlayback, LivePlayback
+from spoti_cli.playback import (
+    ContextPlayback,
+    LivePlayback,
+    PlaybackCommand,
+    PlaybackSnapshot,
+    Track,
+)
 from spoti_cli.spotify import client as client_module
 from spoti_cli.spotify.auth import SCOPE, SpotifyAuth, Tokens, TokenStore
 from spoti_cli.spotify.client import SpotifyClient
@@ -306,3 +312,44 @@ async def test_stale_baseline_does_not_select_a_new_remote_computer(
         assert not await playback.play_track(TRACK)
         assert "Ubuntu Spotify device is not available" in playback.message
     assert calls == [PLAY, DEVICES, DEVICES, DEVICES]
+
+
+async def test_permission_error_elsewhere_leaves_playback_working() -> None:
+    playing = PlaybackSnapshot(Track("Song", "Artist", 100, TRACK), 1, True)
+    paused = PlaybackSnapshot(playing.track, 1, False)
+    current, signed_in, signed_out = playing, 0, False
+
+    async def fetch():
+        if signed_out:
+            raise SignInRequired("Connect your Spotify account.")
+        return current
+
+    async def sign_in():
+        nonlocal signed_in, signed_out
+        signed_in += 1
+        signed_out = False
+
+    async def send(command, value):
+        nonlocal current
+        current = paused if command is PlaybackCommand.PAUSE else playing
+
+    playback = LivePlayback(fetch, sign_in, send)
+    await playback.refresh()
+    playback.needs_sign_in = True  # A library or playlist request lacked permission.
+    assert await playback.command(PlaybackCommand.TOGGLE)
+    assert not playback.is_playing
+    assert playback.needs_sign_in
+    await playback.refresh(interactive=True)
+    assert signed_in == 1
+    assert not playback.needs_sign_in
+
+    # Without a usable session, commands are refused and the reason stays visible.
+    signed_out = True
+    await playback.refresh()
+    signed_out = False
+    await playback.refresh()
+    assert not await playback.command(PlaybackCommand.TOGGLE)
+    assert playback.message == "Connect your Spotify account."
+    await playback.refresh(interactive=True)
+    assert signed_in == 2
+    assert await playback.command(PlaybackCommand.TOGGLE)
