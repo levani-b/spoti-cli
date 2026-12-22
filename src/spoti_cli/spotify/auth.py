@@ -8,6 +8,7 @@ import stat
 import tempfile
 import webbrowser
 from dataclasses import asdict, dataclass
+from math import isfinite
 from pathlib import Path
 from time import time
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -122,6 +123,14 @@ class TokenStore:
             raise SpotifyError(
                 "Cannot clear the private Spotify token store."
             ) from None
+
+
+def retry_delay(response: httpx.Response) -> float:
+    try:
+        delay = float(response.headers.get("Retry-After", "30"))
+    except ValueError:
+        return 30
+    return max(1, delay) if isfinite(delay) else 30
 
 
 async def receive_code(url: str, state: str) -> str:
@@ -248,48 +257,20 @@ class SpotifyAuth:
         return tokens is not None and set(scopes).issubset(tokens.scope.split())
 
     async def access_token(
-        self,
-        rejected: str | None = None,
-        *,
-        modify: bool = False,
-        read_playlist: bool = False,
-        read_library: bool = False,
-        modify_library: bool = False,
-        list_playlists: bool = False,
-        read_recent: bool = False,
-        playlist_edit_scopes: tuple[str, ...] = (),
+        self, *scopes: str, permission: str = "", rejected: str | None = None
     ) -> str:
+        """Return a token with these scopes, or ask to sign in with the message given."""
+
+        def check(tokens: Tokens) -> None:
+            if not set(scopes).issubset(tokens.scope.split()):
+                raise SignInRequired(permission)
+
         async with self._lock:
             await self.finish_refresh()
             tokens = self._tokens or self.store.load()
             if tokens is None:
                 raise SignInRequired("Connect your Spotify account.")
-            if not set(playlist_edit_scopes).issubset(tokens.scope.split()):
-                raise SignInRequired("Spotify needs permission to edit playlists.")
-            if read_recent and RECENT_SCOPE not in tokens.scope.split():
-                raise SignInRequired(
-                    "Spotify needs permission to read your listening history."
-                )
-            if list_playlists and not {PLAYLIST_SCOPE, COLLABORATIVE_SCOPE}.issubset(
-                tokens.scope.split()
-            ):
-                raise SignInRequired(
-                    "Spotify needs permission to list private and collaborative playlists."
-                )
-            if modify and MODIFY_SCOPE not in tokens.scope.split():
-                raise SignInRequired("Press r to authorize playback controls.")
-            if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():
-                raise SignInRequired(
-                    "Spotify needs permission to read playlist tracks."
-                )
-            if modify_library and LIBRARY_MODIFY_SCOPE not in tokens.scope.split():
-                raise SignInRequired(
-                    "Spotify needs permission to save or remove library items."
-                )
-            if read_library and LIBRARY_SCOPE not in tokens.scope.split():
-                raise SignInRequired(
-                    "Spotify needs permission to read your saved library."
-                )
+            check(tokens)
             if self._usable(tokens, rejected):
                 self._tokens = tokens
                 return tokens.access_token
@@ -297,32 +278,7 @@ class SpotifyAuth:
             # cancelling the caller must not discard the response.
             self._refreshing = asyncio.create_task(self._refresh(tokens, rejected))
             tokens = await asyncio.shield(self._refreshing)
-            if not set(playlist_edit_scopes).issubset(tokens.scope.split()):
-                raise SignInRequired("Spotify needs permission to edit playlists.")
-            if read_recent and RECENT_SCOPE not in tokens.scope.split():
-                raise SignInRequired(
-                    "Spotify needs permission to read your listening history."
-                )
-            if modify and MODIFY_SCOPE not in tokens.scope.split():
-                raise SignInRequired("Press r to authorize playback controls.")
-            if read_playlist and PLAYLIST_SCOPE not in tokens.scope.split():
-                raise SignInRequired(
-                    "Spotify needs permission to read playlist tracks."
-                )
-            if modify_library and LIBRARY_MODIFY_SCOPE not in tokens.scope.split():
-                raise SignInRequired(
-                    "Spotify needs permission to save or remove library items."
-                )
-            if read_library and LIBRARY_SCOPE not in tokens.scope.split():
-                raise SignInRequired(
-                    "Spotify needs permission to read your saved library."
-                )
-            if list_playlists and not {PLAYLIST_SCOPE, COLLABORATIVE_SCOPE}.issubset(
-                tokens.scope.split()
-            ):
-                raise SignInRequired(
-                    "Spotify needs permission to list private and collaborative playlists."
-                )
+            check(tokens)
             return tokens.access_token
 
     @staticmethod

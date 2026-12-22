@@ -59,6 +59,15 @@ class LibraryPage:
     next_offset: int | None
 
 
+def spotify_id(uri: str, kind: str) -> str | None:
+    """The ID in a URI such as spotify:track:ID, or None if it is not that kind."""
+    prefix = f"spotify:{kind}:"
+    identifier = uri.removeprefix(prefix)
+    if uri.startswith(prefix) and identifier.isascii() and identifier.isalnum():
+        return identifier
+    return None
+
+
 def parse_saved_item(category: SearchCategory, entry: object) -> SearchResult | None:
     if category is SearchCategory.PLAYLIST:
         return parse_result(category, entry)

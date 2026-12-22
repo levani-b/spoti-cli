@@ -357,8 +357,12 @@ async def test_equalizer_tracks_uri_and_playback_state() -> None:
         frame = bars(1)
         assert len(frame) == 3 and set(frame) <= set(EQUALIZER_LEVELS)
         assert marker_style(1).color == PLAYING_STYLE.color
-        await pilot.pause(0.3)
-        assert bars(1) != frame
+        frames = set()
+        for _ in range(5):
+            await pilot.pause(0.15)
+            frames.add(bars(1))
+        # The bars move at random, so a single later frame can match the first.
+        assert len(frames) > 1
         # Right-aligned in the # column, ending where the number's dot does.
         assert rows.render_line(1).text[2:5] == bars(1)
         assert rows.render_line(1).text[5] == " "

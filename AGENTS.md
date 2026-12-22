@@ -6,7 +6,7 @@ The app is a Python package in `src/spoti_cli/`, built with Textual.
 
 - `app.py` assembles the dependencies and starts the app. `app.tcss` and `theme.py` hold the styles and colors.
 - `playback.py` owns the playback snapshot, commands, and progress estimation.
-- `spotify/client.py` sends Spotify Web API requests and turns failures into the errors in `spotify/errors.py`. `spotify/auth.py` handles PKCE sign-in, token storage, and refresh. `spotify/search.py` holds the result models and parsers. `spotify/desktop.py` starts the Spotify desktop client on Linux.
+- `spotify/client.py` sends Spotify Web API requests. `spotify/operations.py` lists the permissions each request needs and the message for each failure, using the errors in `spotify/errors.py`. `spotify/auth.py` handles PKCE sign-in, token storage, and refresh. `spotify/search.py` holds the result models and parsers. `spotify/desktop.py` starts the Spotify desktop client on Linux.
 - `screens/` holds the Browser, Now Playing, and dialog screens. `widgets/` holds reusable widgets.
 - `tests/` holds the test suite. `docs/architecture.md` explains the design. `preview/` holds the screenshots used in `README.md`.
 
