@@ -12,6 +12,7 @@ from ..playback import (
     PlaybackSnapshot,
     PlaybackValue,
     Track,
+    TrackQueue,
 )
 from .auth import (
     PLAYLIST_EDIT_SCOPES,
@@ -581,6 +582,9 @@ class SpotifyClient:
                 body = {"context_uri": value.uri}
                 if value.position is not None:
                     body["offset"] = {"position": value.position}
+            elif isinstance(value, TrackQueue):
+                # Without an offset, Spotify may start on another track of the list.
+                body = {"uris": list(value.uris), "offset": {"position": 0}}
             elif isinstance(value, str):
                 body = {"uris": [value]}
         url = f"{PLAYER_URL}/{command}"

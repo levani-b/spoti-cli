@@ -11,7 +11,7 @@ from textual.strip import Strip
 from textual.widgets import OptionList, Static
 from textual.widgets.option_list import Option
 
-from ..playback import LivePlayback
+from ..playback import LivePlayback, PlayTarget, TrackQueue
 from ..spotify.errors import SignInRequired, SpotifyError
 from ..spotify.search import ContextTrack, LibraryPage, SearchCategory, SearchResult
 from ..theme import GOLD
@@ -39,6 +39,8 @@ LABELS = {
     SearchCategory.RECENT: "Recently Played",
 }
 TRACK_CATEGORIES = (SearchCategory.TRACK, SearchCategory.RECENT)
+# Spotify does not document a limit for a list of tracks, so keep requests modest.
+QUEUE_LIMIT = 100
 
 
 ACTIVE_STYLE = Style(color=GOLD, bold=True)
@@ -461,11 +463,23 @@ class Library(Vertical):
             self.query_one(f"#status-{category}", LoadingStatus).update(
                 "Starting playback…"
             )
-            self.app.run_worker(self._play_track(result.uri, category))
+            self.app.run_worker(
+                self._play_track(self.play_target(category, index), category)
+            )
 
-    async def _play_track(self, uri: str, category: SearchCategory) -> None:
+    def play_target(self, category: SearchCategory, index: int) -> PlayTarget:
+        """The track to play, followed by the loaded songs after it in Liked Songs."""
+        items = self._items[category]
+        if category is SearchCategory.TRACK:
+            # Spotify can reject a list that repeats a track.
+            uris = tuple(dict.fromkeys(item.uri for item in items[index:] if item.uri))
+            if len(uris) > 1:
+                return TrackQueue(uris[:QUEUE_LIMIT])
+        return items[index].uri
+
+    async def _play_track(self, target: PlayTarget, category: SearchCategory) -> None:
         try:
-            accepted = await self.playback.play_track(uri)
+            accepted = await self.playback.play_track(target)
             if self.is_mounted and self.app.screen is self.screen:
                 self.screen.query_one(MiniPlayer).sync()
                 self.query_one(f"#status-{category}", LoadingStatus).update(

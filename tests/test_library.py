@@ -461,3 +461,61 @@ async def test_liked_songs_load_after_a_change_discards_the_first_page() -> None
         await app.workers.wait_for_complete()
         rows = app.screen.query_one("#list-track", TrackList)
         assert [track.result.name for track in rows.tracks] == ["Kept"]
+
+
+@pytest.mark.parametrize("menu", [False, True])
+async def test_liked_songs_keep_playing_from_the_selected_song(tmp_path, menu) -> None:
+    store = TokenStore("client-id", tmp_path)
+    store.save(Tokens("access", "refresh", time() + 3600, SCOPE))
+    names = ["zero", "one", "blocked", *(f"song{number}" for number in range(120))]
+    commands = []
+
+    async def saved_items(category, offset):
+        if category is SearchCategory.PLAYLIST:
+            return LibraryPage([], None)
+        return LibraryPage(
+            [
+                SearchResult(
+                    name,
+                    "Artist",
+                    None if name == "blocked" else f"spotify:track:{name}",
+                )
+                for name in names
+            ],
+            None,
+        )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/me/player/play":
+            commands.append(json.loads(request.content))
+            return httpx.Response(204)
+        assert request.url.path == "/v1/me/player"
+        return httpx.Response(
+            200, json={"item": track("one", "one"), "is_playing": True}
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        client = SpotifyClient(http, SpotifyAuth(http, "client-id", store))
+        app = SpotiApp(
+            LivePlayback(client.get_playback, send=client.send_command),
+            saved_items=saved_items,
+        )
+        async with app.run_test() as pilot:
+            for selection in ("", "vv"):
+                await open_section(pilot, selection)
+                await app.workers.wait_for_complete()
+                await pilot.press("home", "down")
+                if menu:
+                    await pilot.press("x")
+                    await app.workers.wait_for_complete()
+                await pilot.press("enter")
+                await app.workers.wait_for_complete()
+
+    expected = ["one", *(f"song{number}" for number in range(99))]
+    assert commands == [
+        {
+            "uris": [f"spotify:track:{name}" for name in expected],
+            "offset": {"position": 0},
+        },
+        {"uris": ["spotify:track:one"]},  # Recently Played plays only the pick.
+    ]

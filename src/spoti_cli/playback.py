@@ -32,7 +32,15 @@ class ContextPlayback:
     track_uri: str | None = None
 
 
-PlaybackValue = int | bool | str | ContextPlayback | None
+@dataclass(frozen=True)
+class TrackQueue:
+    """Tracks to play in order, starting with the first."""
+
+    uris: tuple[str, ...]
+
+
+PlayTarget = str | ContextPlayback | TrackQueue
+PlaybackValue = int | bool | PlayTarget | None
 REPEAT_MODES = {"off": "context", "context": "track", "track": "off"}
 
 
@@ -82,7 +90,7 @@ class LivePlayback:
         self._retry_at = 0.0
         self._lock = asyncio.Lock()
         self._needs_refresh = False
-        self._pending_plays: dict[str | ContextPlayback, asyncio.Future[bool]] = {}
+        self._pending_plays: dict[PlayTarget, asyncio.Future[bool]] = {}
 
     @property
     def track(self) -> Track | None:
@@ -124,7 +132,7 @@ class LivePlayback:
             self._handle_error(error)
             return False
 
-    async def play_track(self, track_uri: str | ContextPlayback) -> bool:
+    async def play_track(self, track_uri: PlayTarget) -> bool:
         if pending := self._pending_plays.get(track_uri):
             return await asyncio.shield(pending)
         pending = asyncio.get_running_loop().create_future()
@@ -142,7 +150,7 @@ class LivePlayback:
         self,
         command: PlaybackCommand,
         *,
-        track_uri: str | ContextPlayback | None = None,
+        track_uri: PlayTarget | None = None,
     ) -> bool:
         async with self._lock:
             if self.send is None or self._signed_out or monotonic() < self._retry_at:
@@ -252,6 +260,8 @@ class LivePlayback:
                     or current.context_uri not in (None, value.uri)
                     or current.position > 1
                 )
+            if isinstance(value, TrackQueue):
+                value = value.uris[0]
             if command is PlaybackCommand.PLAY and isinstance(value, str):
                 return not current.is_playing or current.track.uri != value
             return current.is_playing != (command is PlaybackCommand.PLAY)

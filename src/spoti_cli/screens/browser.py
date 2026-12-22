@@ -14,7 +14,7 @@ from textual.widget import Widget
 from textual.widgets import Input, OptionList, ProgressBar, Static
 from textual.widgets.option_list import Option
 
-from ..playback import ContextPlayback, LivePlayback, PlaybackCommand
+from ..playback import LivePlayback, PlaybackCommand, PlayTarget
 from ..spotify.auth import (
     COLLABORATIVE_SCOPE,
     LIBRARY_MODIFY_SCOPE,
@@ -678,11 +678,11 @@ class Browser(Screen[None]):
             if self.playback.send is not None and (
                 playback_client is None or playback_client.auth.has_scopes(MODIFY_SCOPE)
             ):
-                target = (
-                    self.search.track_context(rows.tracks[index])
-                    if isinstance(rows, TrackList) and rows.id == "detail-tracks"
-                    else uri
-                )
+                target: PlayTarget | None = uri
+                if isinstance(rows, TrackList) and rows.id == "detail-tracks":
+                    target = self.search.track_context(rows.tracks[index])
+                elif rows.id == "list-track":
+                    target = self.library.play_target(category, index)
                 if target is not None:
                     actions["Play"] = partial(self._context_play, target)
             if playlist_client and playlist_client.auth.has_scopes(
@@ -780,7 +780,7 @@ class Browser(Screen[None]):
         self.app.push_screen(ContextMenu(item.name, tuple(actions)), finish)
 
     @work
-    async def _context_play(self, target: str | ContextPlayback) -> None:
+    async def _context_play(self, target: PlayTarget) -> None:
         if not await self.playback.play_track(target) and self.playback.message:
             self.notify(self.playback.message, severity="warning", markup=False)
         self.sync_playback()
