@@ -7,6 +7,7 @@ from textual.widgets import Input, OptionList
 
 from spoti_cli.app import SpotiApp
 from spoti_cli.playback import LivePlayback, PlaybackSnapshot, Track
+from spoti_cli.screens import saved_status
 from spoti_cli.screens.browser import Browser
 from spoti_cli.screens.track_list import PLAYING_STYLE
 from spoti_cli.spotify.auth import (
@@ -410,3 +411,29 @@ async def test_album_toggle_failure_keeps_saved_album_and_protects_input(
             assert browser.focused is browser.query_one("#search-query")
             assert browser.focused.value == "f"
     assert writes == ([] if failure == "permission" else ["DELETE"])
+
+
+async def test_like_notices_changes_made_in_another_app(tmp_path, monkeypatch):
+    saved = set()
+    writes = []
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json=[SONG.uri in saved])
+        writes.append(request.method)
+        (saved.add if request.method == "PUT" else saved.discard)(SONG.uri)
+        return httpx.Response(200)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        app = make_app(tmp_path, http, saved)
+        async with app.run_test() as pilot:
+            await open_track_rows(app, pilot, "search")
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+            saved.clear()  # Unliked on another device.
+            later = saved_status.monotonic() + saved_status.MAX_AGE + 1
+            monkeypatch.setattr(saved_status, "monotonic", lambda: later)
+            await pilot.press("f")
+            await app.workers.wait_for_complete()
+    assert writes == ["PUT", "PUT"]
+    assert saved == {SONG.uri}

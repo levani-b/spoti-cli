@@ -519,3 +519,42 @@ async def test_liked_songs_keep_playing_from_the_selected_song(tmp_path, menu) -
         },
         {"uris": ["spotify:track:one"]},  # Recently Played plays only the pick.
     ]
+
+
+@pytest.mark.parametrize(
+    "category", [SearchCategory.TRACK, SearchCategory.ALBUM, SearchCategory.PLAYLIST]
+)
+async def test_r_refreshes_the_open_list(category) -> None:
+    names = ["removed here", "removed elsewhere", "kept"]
+
+    def uri(name):
+        return f"spotify:{category}:{name.replace(' ', '')}"
+
+    async def saved_items(requested, offset):
+        if requested is not category:
+            return LibraryPage([], None)
+        return LibraryPage([SearchResult(name, "", uri(name)) for name in names], None)
+
+    app = SpotiApp(LivePlayback(), saved_items=saved_items)
+    async with app.run_test() as pilot:
+        await app.workers.wait_for_complete()
+        library = app.screen.library
+        rows = library.rows(category)
+        if category is SearchCategory.PLAYLIST:
+            rows.focus()
+            library.remove_playlist(uri("removed here"))
+        else:
+            await open_section(pilot, "v" if category is SearchCategory.ALBUM else "")
+            await app.workers.wait_for_complete()
+            rows.focus()
+            library.saved_item_changed(category, uri("removed here"), False)
+        await pilot.pause()
+        assert rows.option_count == 2
+
+        # Another app adds one item back, removes one, and adds a new one.
+        names[:] = ["new", "removed here", "kept"]
+        await pilot.press("r")
+        await app.workers.wait_for_complete()
+        assert [item.name for item in library._items[category]] == names
+        assert rows.option_count == 3
+        assert app.screen.focused is rows

@@ -1080,9 +1080,14 @@ async def test_context_menu_matches_selection_and_restores_focus(make_client, so
 
 
 @pytest.mark.parametrize("editable", [True, False])
-async def test_playlist_track_context_menu_checks_edit_access(make_client, editable):
-    def handler(request):
+async def test_playlist_track_menu_opens_before_checking_access(make_client, editable):
+    requests = []
+    release = asyncio.Event()
+
+    async def handler(request):
         assert request.method == "GET"
+        requests.append(request.url.path)
+        await release.wait()
         if request.url.path == "/v1/me":
             return httpx.Response(200, json={"id": "me"})
         assert request.url.path == "/v1/playlists/owned"
@@ -1096,23 +1101,30 @@ async def test_playlist_track_context_menu_checks_edit_access(make_client, edita
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
         app = browser_app(make_client(http))
-        async with app.run_test() as pilot:
+        async with app.run_test(notifications=True) as pilot:
             browser = await select_source(app, pilot, "playlist")
             await pilot.press("x")
-            await app.workers.wait_for_complete()
             menu = app.screen
             assert isinstance(menu, ContextMenu)
-            assert menu.actions == (
-                ("Add to playlist", "Remove from playlist")
-                if editable
-                else ("Add to playlist",)
-            )
+            assert menu.actions == ("Add to playlist", "Remove from playlist")
+            assert requests == []
+
+            await pilot.press("down", "enter")
+            await pilot.pause()
+            status = browser.query_one("#detail-status", Static)
+            assert "Checking playlist access" in str(status.render())
+            release.set()
+            await app.workers.wait_for_complete()
+            await pilot.pause()
             if editable:
-                await pilot.press("down", "enter")
                 assert isinstance(app.screen, RemoveTrack)
-            await pilot.press("escape")
+                await pilot.press("escape")
+            else:
+                toast = str(browser.query_one("Toast").render())
+                assert "playlists you can edit" in toast
             assert app.screen is browser
             assert browser.focused is browser.query_one("#detail-tracks")
+            assert str(status.render()) == ""
 
 
 async def test_album_context_menu_hides_save_without_library_permissions(make_client):

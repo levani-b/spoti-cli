@@ -1,7 +1,6 @@
 from asyncio import Lock
 from collections.abc import Callable
 from functools import partial
-from time import monotonic
 
 from textual import on, work
 from textual.app import ComposeResult
@@ -27,6 +26,7 @@ from ..spotify.auth import (
 from ..spotify.errors import LibraryWriteUncertain, SignInRequired, SpotifyError
 from ..spotify.search import ContextTrack, SearchCategory, SearchResult
 from ..widgets.hints import Hint, HintBar
+from ..widgets.loading import LoadingStatus
 from ..widgets.progress import TrackProgress
 from .context_menu import ContextMenu
 from .create_playlist import CreatePlaylist
@@ -35,6 +35,7 @@ from .mini_player import PROGRESS_INTERVAL, MiniPlayer, format_time, progress_sa
 from .now_playing import PLAYBACK_BINDINGS
 from .playlist_picker import PlaylistPicker
 from .remove_track import RemovePlaylist, RemoveTrack
+from .saved_status import SavedStatus
 from .search import CATEGORIES, ArtistReleases, CatalogSearch, ContextTracks, Search
 from .track_list import (
     PAUSED_EQUALIZER,
@@ -76,7 +77,7 @@ class Browser(Screen[None]):
         Binding("shift+tab", "cycle_section(-1)", "Previous section", priority=True),
         Binding("slash", "focus_search", "Search"),
         Binding("L", "library", "Library"),
-        Binding("r", "connect", "Connect/Retry"),
+        Binding("r", "connect", "Connect/Refresh"),
         Binding("x", "context_menu", "Item actions"),
         Binding("a", "add_to_playlist", "Add to playlist / Albums"),
         Binding("P", "play_playlist", "Play playlist"),
@@ -115,11 +116,8 @@ class Browser(Screen[None]):
         self._playing_uri: str | None = None
         self._equalizer = Equalizer()
         self._equalizer_timer: Timer | None = None
-        self._saved: dict[str, bool] = {}
-        self._saved_uncertain: set[str] = set()
+        self._saved = SavedStatus()
         self._saved_lock = Lock()
-        self._like_pending: set[str] = set()
-        self._last_like: tuple[str, float] | None = None
 
     def compose(self) -> ComposeResult:
         with Horizontal(id="browser-body"):
@@ -657,16 +655,12 @@ class Browser(Screen[None]):
         if selection is None:
             return
         self._cancel_query()
-        self._prepare_context_menu(*selection)
+        self._open_context_menu(*selection)
 
-    @work(exclusive=True, group="context-menu")
-    async def _prepare_context_menu(
+    def _open_context_menu(
         self, rows: OptionList, category: SearchCategory, item: SearchResult
     ) -> None:
-        # Capture identity and any playback/removal context before a permission check awaits.
         index = rows.highlighted
-        if index is None or self._context_selection() != (rows, category, item):
-            return
         option = rows.get_option_at_index(index)
         uri = item.uri
         actions: dict[str, Callable[[], None]] = {}
@@ -743,28 +737,9 @@ class Browser(Screen[None]):
             and playlist[1].uri
             and playlist_client.auth.has_scopes(*PLAYLIST_EDIT_SCOPES, PLAYLIST_SCOPE)
         ):
-            detail_id, result = playlist
-            track = rows.tracks[index]
-            try:
-                snapshot = await playlist_client.playlist_removal_snapshot(result.uri)
-            except SpotifyError:
-                pass
-            else:
-                actions["Remove from playlist"] = partial(
-                    self._confirm_track_removal,
-                    rows,
-                    detail_id,
-                    result,
-                    track,
-                    snapshot,
-                )
+            # Checking edit access takes several requests, so wait until it is chosen.
+            actions["Remove from playlist"] = self.action_remove_from_playlist
 
-        if (
-            self.app.screen_stack[-1:] != [self]
-            or self._context_selection() != (rows, category, item)
-            or rows.highlighted != index
-        ):
-            return
         if not actions:
             self.notify("No actions available for this item.", severity="warning")
             return
@@ -810,17 +785,8 @@ class Browser(Screen[None]):
             self._queue_like(uri, self.focused.id == "list-track")
 
     def _queue_like(self, uri: str, from_liked_songs: bool) -> None:
-        if self.app.likes_client is None or uri in self._like_pending:
-            return
-        now = monotonic()
-        if (
-            self._last_like is not None
-            and self._last_like[0] == uri
-            and now < self._last_like[1]
-        ):
-            return
-        self._like_pending.add(uri)
-        self._toggle_like(uri, from_liked_songs)
+        if self.app.likes_client is not None and self._saved.begin(uri):
+            self._toggle_like(uri, from_liked_songs)
 
     @work
     async def _toggle_like(self, uri: str, from_liked_songs: bool) -> None:
@@ -831,16 +797,14 @@ class Browser(Screen[None]):
         )
         try:
             async with self._saved_lock:
-                if uri in self._saved_uncertain or (
-                    uri not in self._saved and not from_liked_songs
-                ):
-                    self._saved.update(
-                        await self.app.likes_client.check_saved_items([uri])
-                    )
-                    self._saved_uncertain.discard(uri)
-                saved = not self._saved.get(uri, from_liked_songs)
+                # Everything listed in Liked Songs is saved.
+                current = True if from_liked_songs else self._saved.get(uri)
+                if current is None:
+                    checked = await self.app.likes_client.check_saved_items([uri])
+                    current = checked[uri]
+                saved = not current
                 await self.app.likes_client.set_item_saved(uri, saved)
-                self._saved[uri] = saved
+                self._saved.remember(uri, saved)
                 self.library.saved_item_changed(category, uri, saved)
                 self._highlight_focus()
                 if category is SearchCategory.ALBUM:
@@ -858,15 +822,14 @@ class Browser(Screen[None]):
                 self.notify(message, timeout=2)
         except SpotifyError as error:
             if isinstance(error, LibraryWriteUncertain):
-                self._saved_uncertain.add(uri)
+                self._saved.forget(uri)
             message = str(error)
             if isinstance(error, SignInRequired):
                 self.playback.needs_sign_in = True
                 message += " Return to Now Playing and press r to authorize."
             self.notify(message, severity="warning", timeout=3, markup=False)
         finally:
-            self._like_pending.discard(uri)
-            self._last_like = (uri, monotonic() + 0.25)
+            self._saved.finish(uri)
 
     def action_add_to_playlist(self) -> None:
         if self._browsing_artist():
@@ -955,7 +918,9 @@ class Browser(Screen[None]):
             if index is None or not result.uri or not self._selected_track():
                 return
             track = rows.tracks[index]
-            snapshot = await client.playlist_removal_snapshot(result.uri)
+            status = self.query_one("#detail-status", LoadingStatus)
+            with status.loading("Checking playlist access…"):
+                snapshot = await client.playlist_removal_snapshot(result.uri)
             current = self.search.selected_playlist()
             if (
                 self.app.screen_stack[-1:] != [self]
@@ -1031,9 +996,9 @@ class Browser(Screen[None]):
         self.sync_playback()
         if not self.playback.needs_sign_in:
             if self.focused is self.library.playlist_rows:
-                self.library.retry_page(SearchCategory.PLAYLIST)
+                self.library.refresh_page(SearchCategory.PLAYLIST)
             elif self._mode == "library":
-                self.library.retry_page(self.library.category)
+                self.library.refresh_page(self.library.category)
             elif self.search.display:
                 self.search.retry_detail_page()
 

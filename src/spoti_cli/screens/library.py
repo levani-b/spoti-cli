@@ -303,9 +303,18 @@ class Library(Vertical):
         if category not in self._failed:
             self.request_page(category)
 
-    def retry_page(self, category: SearchCategory) -> None:
-        if category in self._failed:
-            self.request_page(category)
+    def refresh_page(self, category: SearchCategory) -> None:
+        """Retry a failed page, or reload the list to pick up outside changes."""
+        if category in self._loading:
+            return
+        if category not in self._failed:
+            self._reload.add(category)
+            # Items removed here may have been added back in another Spotify app.
+            if category is SearchCategory.PLAYLIST:
+                self._removed_playlist_uris.clear()
+            elif category is not SearchCategory.RECENT:
+                self._unsaved_uris.clear()
+        self.request_page(category)
 
     @work
     async def _load_page(
@@ -353,13 +362,21 @@ class Library(Vertical):
                 page.next_offset,
             )
         if reload:
-            self._replace_items(category, page.items)
+            items = page.items
+            if category is SearchCategory.PLAYLIST:
+                unique = {item.uri or item: item for item in items}
+                items = [
+                    item
+                    for item in unique.values()
+                    if item.uri not in self._removed_playlist_uris
+                ]
+            self._replace_items(category, items)
             self._reload.discard(category)
 
         self._offsets[category] = page.next_offset
         start = len(self._items[category])
         rows = self.rows(category)
-        if category is SearchCategory.PLAYLIST:
+        if category is SearchCategory.PLAYLIST and not reload:
             self._append_playlists(page.items)
         elif not reload:
             self._items[category].extend(page.items)

@@ -151,6 +151,6 @@ Press `?` for the in-app list of shortcuts available in the current screen and c
 - `d` — Remove a selected track from an editable playlist
 - `Shift+D` — Remove a playlist from your library
 - `c` — Create a playlist
-- `r` — Connect to Spotify or retry
+- `r` — Connect to Spotify, retry, or refresh the open library list
 - `q` — Quit
  
