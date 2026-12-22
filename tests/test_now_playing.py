@@ -1,4 +1,9 @@
+import asyncio
+from io import BytesIO
+
+import httpx
 import pytest
+from PIL import Image
 from textual.widgets import ProgressBar, Static
 
 from spoti_cli.app import SpotiApp
@@ -157,3 +162,74 @@ async def test_progress_reconciles_seek_and_track_change() -> None:
         await app.workers.wait_for_complete()
         assert progress.total == 150
         assert progress.progress == 2.5
+
+
+async def test_next_track_appears_when_the_current_one_ends() -> None:
+    first = Track("First", "Artist", 100, "spotify:track:first")
+    replies = [
+        PlaybackSnapshot(first, 99.7, True),
+        PlaybackSnapshot(first, 100, True),  # Spotify has not caught up yet.
+        PlaybackSnapshot(
+            Track("Second", "Artist", 100, "spotify:track:second"), 0, True
+        ),
+    ]
+    reads = 0
+
+    async def fetch():
+        nonlocal reads
+        reads += 1
+        return replies[min(reads, len(replies)) - 1]
+
+    app = SpotiApp(LivePlayback(fetch))
+    async with app.run_test():
+        # Regular polling only runs every five seconds.
+        async with asyncio.timeout(4):
+            while app.playback.track is None or app.playback.track.title != "Second":
+                await asyncio.sleep(0.05)
+        await asyncio.sleep(0.7)
+    assert reads == 3
+
+
+async def test_track_stuck_at_its_end_is_not_polled_forever() -> None:
+    reads = 0
+
+    async def fetch():
+        nonlocal reads
+        reads += 1
+        return PlaybackSnapshot(Track("Track", "Artist", 100), 100, True)
+
+    app = SpotiApp(LivePlayback(fetch))
+    async with app.run_test():
+        await asyncio.sleep(3)
+    assert reads == 4
+
+
+@pytest.mark.parametrize("recovers", [True, False])
+async def test_failed_artwork_download_is_retried(recovers) -> None:
+    image = BytesIO()
+    Image.new("RGB", (8, 8), "red").save(image, format="PNG")
+    downloads = 0
+
+    async def fetch():
+        track = Track("Track", "Artist", 100, artwork_url="https://i.scdn.co/cover")
+        return PlaybackSnapshot(track, 1, False)
+
+    def respond(request):
+        nonlocal downloads
+        downloads += 1
+        if downloads == 1 or not recovers:
+            raise httpx.ConnectError("offline", request=request)
+        return httpx.Response(200, content=image.getvalue())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        app = SpotiApp(LivePlayback(fetch), artwork_http=http)
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.press("ctrl+g")
+            for _ in range(4):
+                await pilot.press("r")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+            artwork = app.screen.query_one(AlbumArtwork)
+            assert ("https://i.scdn.co/cover" in artwork._images) is recovers
+    assert downloads == (2 if recovers else 3)

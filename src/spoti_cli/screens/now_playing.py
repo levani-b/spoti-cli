@@ -52,6 +52,8 @@ IDLE_HINT = "Start playback in Spotify, or press ctrl+g to browse"
 SHUFFLE_ICON = "⇄"
 REPEAT_ICONS = {"track": "↻¹"}
 REPEAT_ICON = "↻"
+# Spotify can take a moment to report the next track.
+MAX_END_CHECKS = 3
 
 
 class NowPlaying(Screen[None]):
@@ -73,6 +75,7 @@ class NowPlaying(Screen[None]):
         self._shown_position = -1.0
         self._shown_seconds = -1
         self._shown_status = ""
+        self._end_checks = 0
         self._refreshing = False
 
     def compose(self) -> ComposeResult:
@@ -109,7 +112,7 @@ class NowPlaying(Screen[None]):
     def on_mount(self) -> None:
         self.refresh_playback()
         self._show_playback_modes()
-        self.set_interval(PROGRESS_INTERVAL, self.refresh_playback)
+        self.set_interval(PROGRESS_INTERVAL, self._tick)
         if isinstance(self.playback, LivePlayback):
             self._request_refresh()
             self.set_interval(5, self._request_refresh)
@@ -190,6 +193,22 @@ class NowPlaying(Screen[None]):
                 ),
             )
         )
+
+    def _check_track_end(self) -> None:
+        """Look for the next track as soon as the current one should have ended."""
+        track = self.playback.track
+        if track is None or not self.playback.is_playing:
+            return
+        remaining = track.duration - self.playback.position
+        if remaining > 5:
+            self._end_checks = 0
+        elif remaining <= 0 and self._end_checks < MAX_END_CHECKS:
+            self._end_checks += 1
+            self._request_refresh()
+
+    def _tick(self) -> None:
+        self.refresh_playback()
+        self._check_track_end()
 
     def refresh_playback(self) -> None:
         track = self.playback.track

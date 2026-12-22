@@ -353,3 +353,67 @@ async def test_permission_error_elsewhere_leaves_playback_working() -> None:
     await playback.refresh(interactive=True)
     assert signed_in == 2
     assert await playback.command(PlaybackCommand.TOGGLE)
+
+
+async def test_rapid_skips_share_one_confirmation() -> None:
+    tracks = [Track(f"Song {n}", "Artist", 100, f"spotify:track:{n}") for n in range(9)]
+    log = []
+
+    async def fetch():
+        log.append("refresh")
+        position = sum(entry == "next" for entry in log)
+        return PlaybackSnapshot(tracks[position], 1, playing)
+
+    async def send(command, value):
+        nonlocal playing
+        log.append(str(command))
+        await asyncio.sleep(0)  # Let the other key presses arrive.
+        if command in (PlaybackCommand.PLAY, PlaybackCommand.PAUSE):
+            playing = command is PlaybackCommand.PLAY
+
+    playing = True
+    playback = LivePlayback(fetch, send=send)
+    await playback.refresh()
+    log.clear()
+    assert all(
+        await asyncio.gather(
+            *(playback.command(PlaybackCommand.NEXT) for _ in range(5))
+        )
+    )
+    assert log == [*["next"] * 5, "refresh"]
+    assert playback.track == tracks[5]
+
+    # Play/pause depends on the current state, so it still sees each result.
+    log.clear()
+    await asyncio.gather(
+        playback.command(PlaybackCommand.NEXT),
+        playback.command(PlaybackCommand.TOGGLE),
+        playback.command(PlaybackCommand.TOGGLE),
+    )
+    assert log == ["next", "refresh", "pause", "refresh", "play", "refresh"]
+    assert playback.is_playing
+
+
+async def test_failed_skip_in_a_run_still_refreshes() -> None:
+    log = []
+
+    async def fetch():
+        log.append("refresh")
+        return PlaybackSnapshot(Track("Song", "Artist", 100, TRACK), 1, True)
+
+    async def send(command, value):
+        log.append(str(command))
+        await asyncio.sleep(0)
+        if log.count("next") == 2:
+            raise SpotifyError("Spotify does not allow that action.")
+
+    playback = LivePlayback(fetch, send=send)
+    await playback.refresh()
+    log.clear()
+    results = await asyncio.gather(
+        *(playback.command(PlaybackCommand.NEXT) for _ in range(2))
+    )
+    assert results == [True, False]
+    assert "does not allow" in playback.message
+    await playback.command(PlaybackCommand.TOGGLE)
+    assert log[:4] == ["next", "next", "refresh", "pause"]

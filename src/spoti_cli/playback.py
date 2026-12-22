@@ -41,6 +41,8 @@ class TrackQueue:
 
 PlayTarget = str | ContextPlayback | TrackQueue
 PlaybackValue = int | bool | PlayTarget | None
+# These don't depend on the current state, so a run of them needs only one refresh.
+SKIP_COMMANDS = (PlaybackCommand.NEXT, PlaybackCommand.PREVIOUS)
 REPEAT_MODES = {"off": "context", "context": "track", "track": "off"}
 
 
@@ -90,6 +92,8 @@ class LivePlayback:
         self._retry_at = 0.0
         self._lock = asyncio.Lock()
         self._needs_refresh = False
+        self._waiting: list[PlaybackCommand] = []
+        self._skipping = False
         self._pending_plays: dict[PlayTarget, asyncio.Future[bool]] = {}
 
     @property
@@ -127,6 +131,7 @@ class LivePlayback:
             self._measured_at = monotonic()
             self.message = "" if self.snapshot else "No active playback"
             self._needs_refresh = False
+            self._skipping = False
             return True
         except SpotifyError as error:
             self._handle_error(error)
@@ -152,50 +157,69 @@ class LivePlayback:
         *,
         track_uri: PlayTarget | None = None,
     ) -> bool:
-        async with self._lock:
-            if self.send is None or self._signed_out or monotonic() < self._retry_at:
-                return False
-            if self._needs_refresh and not await self._refresh():
-                return False
-            if command is PlaybackCommand.TOGGLE:
-                command = (
-                    PlaybackCommand.PAUSE if self.is_playing else PlaybackCommand.PLAY
-                )
-            previous = self.snapshot
-            previous_position = self.position
-            try:
-                command, value = self._command_target(command)
-                if track_uri is not None:
-                    value = track_uri
-                if previous and (
-                    previous.device_restricted
-                    or (track_uri is None and command in previous.disallowed)
-                ):
-                    raise SpotifyError(
-                        "Spotify does not allow that action on the current device or track."
-                    )
-                if (
-                    command is PlaybackCommand.VOLUME
-                    and previous
-                    and value == previous.volume
-                ):
-                    return False
-                await self.send(command, value)
-            except SpotifyError as error:
-                if isinstance(error, PlaybackUncertain):
-                    self._needs_refresh = True
-                self._handle_error(error)
-                return False
+        self._waiting.append(command)
+        try:
+            await self._lock.acquire()
+        finally:
+            self._waiting.remove(command)
+        try:
+            return await self._command(command, track_uri)
+        finally:
+            self._lock.release()
 
-            self._needs_refresh = True
-            if await self._refresh() and self._awaiting_update(
-                command, previous, previous_position, value
+    async def _command(
+        self, command: PlaybackCommand, track_uri: PlayTarget | None
+    ) -> bool:
+        if self.send is None or self._signed_out or monotonic() < self._retry_at:
+            return False
+        skipping = self._skipping and command in SKIP_COMMANDS
+        if self._needs_refresh and not skipping and not await self._refresh():
+            return False
+        if command is PlaybackCommand.TOGGLE:
+            command = PlaybackCommand.PAUSE if self.is_playing else PlaybackCommand.PLAY
+        previous = self.snapshot
+        previous_position = self.position
+        try:
+            command, value = self._command_target(command)
+            if track_uri is not None:
+                value = track_uri
+            if previous and (
+                previous.device_restricted
+                or (track_uri is None and command in previous.disallowed)
             ):
-                # Spotify can acknowledge a write before its player snapshot catches up.
-                await asyncio.sleep(0.25)
+                raise SpotifyError(
+                    "Spotify does not allow that action on the current device or track."
+                )
+            if (
+                command is PlaybackCommand.VOLUME
+                and previous
+                and value == previous.volume
+            ):
+                return False
+            await self.send(command, value)
+        except SpotifyError as error:
+            self._skipping = False
+            if isinstance(error, PlaybackUncertain):
                 self._needs_refresh = True
-                await self._refresh()
+            self._handle_error(error)
+            return False
+
+        self._needs_refresh = True
+        self._skipping = (
+            command in SKIP_COMMANDS
+            and bool(self._waiting)
+            and self._waiting[0] in SKIP_COMMANDS
+        )
+        if self._skipping:
             return True
+        if await self._refresh() and self._awaiting_update(
+            command, previous, previous_position, value
+        ):
+            # Spotify can acknowledge a write before its player snapshot catches up.
+            await asyncio.sleep(0.25)
+            self._needs_refresh = True
+            await self._refresh()
+        return True
 
     def _command_target(
         self, command: PlaybackCommand

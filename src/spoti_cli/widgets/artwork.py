@@ -17,6 +17,7 @@ from .loading import LoadingStatus
 
 _MAX_COLUMNS = 28
 _PIXELS_PER_CELL = 2
+_MAX_ATTEMPTS = 3
 
 # Original pixel art. Dots let the terminal background show through.
 _PIXELS = (
@@ -88,6 +89,8 @@ class AlbumArtwork(LoadingStatus):
         self._http = http
         self._art_width = 0
         self._url: str | None = None
+        self._attempts = 0
+        self._retry = False
         self._images: OrderedDict[str, Image.Image] = OrderedDict()
 
     def on_resize(self, event: Resize) -> None:
@@ -104,8 +107,14 @@ class AlbumArtwork(LoadingStatus):
             self._draw()
 
     def show_url(self, url: str | None) -> None:
-        if self._http is None or url == self._url:
+        if self._http is None:
             return
+        if url == self._url:
+            if url and self._retry and self._attempts < _MAX_ATTEMPTS:
+                self._load(self._http, url)
+            return
+        self._attempts = 0
+        self._retry = False
         self.workers.cancel_group(self, "cover")
         self.stop_loading()
         self._url = url
@@ -129,6 +138,8 @@ class AlbumArtwork(LoadingStatus):
     @work(group="cover", exclusive=True)
     async def _load(self, http: httpx.AsyncClient, url: str) -> None:
         data = bytearray()
+        self._attempts += 1
+        self._retry = False
         try:
             with self.loading(""):
                 async with http.stream(
@@ -146,8 +157,10 @@ class AlbumArtwork(LoadingStatus):
             ValueError,
             OSError,
             Image.DecompressionBombError,
-        ):
+        ) as error:
             if self._url == url and not get_current_worker().is_cancelled:
+                # A bad image stays bad, but a failed download may work next time.
+                self._retry = isinstance(error, httpx.HTTPError)
                 self._draw()
             return
         if self._url != url or get_current_worker().is_cancelled:
