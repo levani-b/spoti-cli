@@ -46,7 +46,9 @@ Follow the README to create a Spotify app and set `SPOTIFY_CLIENT_ID` in the env
 - Keep ANSI/pixelated album artwork as a
   signature feature.
 - Prioritize keyboard-first navigation.
-- Avoid desktop-style dashboards, rounded
+- Use thin round borders for panes and
+  dialogs, with gold for the focused one.
+- Avoid desktop-style dashboards, nested
   cards, and web-app-like controls.
 - Add subtle terminal-native animations
   without excessive redraws.
