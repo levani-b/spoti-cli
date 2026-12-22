@@ -2,32 +2,39 @@
 
 ## Project Structure & Module Organization
 
-- `main.py` runs the terminal event loop, handles key commands, and refreshes playback state.
-- `spotify_api.py` wraps Spotify Web API calls for playback and search. `spotify_auth.py` handles OAuth, the local callback server, and token storage and refresh.
-- `ui.py` renders the terminal interface, search results, and ANSI album art. `utils.py` contains shared helpers for image downloads, text formatting, and Linux Spotify startup.
-- `preview/` holds the screenshots used in `README.md`. Dependency declarations and the lockfile live in `pyproject.toml` and `uv.lock`.
+The app is a Python package in `src/spoti_cli/`, built with Textual.
+
+- `app.py` assembles the dependencies and starts the app. `app.tcss` and `theme.py` hold the styles and colors.
+- `playback.py` owns the playback snapshot, commands, and progress estimation.
+- `spotify/client.py` sends Spotify Web API requests and turns failures into the errors in `spotify/errors.py`. `spotify/auth.py` handles PKCE sign-in, token storage, and refresh. `spotify/search.py` holds the result models and parsers. `spotify/desktop.py` starts the Spotify desktop client on Linux.
+- `screens/` holds the Browser, Now Playing, and dialog screens. `widgets/` holds reusable widgets.
+- `tests/` holds the test suite. `docs/architecture.md` explains the design. `preview/` holds the screenshots used in `README.md`.
 
 ## Development Commands
 
-- `uv sync` installs the locked dependencies. Use Python 3.12, as pinned in `.python-version`.
-- `uv run --with python-dotenv python main.py` starts the CLI. The source imports `dotenv`, and `python-dotenv` is currently missing from the declared dependencies.
-- `uv run python -m compileall -q main.py spotify_api.py spotify_auth.py ui.py utils.py` checks syntax without Spotify credentials.
+- `uv sync --locked` installs the locked dependencies. Use Python 3.12, as pinned in `.python-version`.
+- `uv run --locked spoti-cli` starts the app.
+- `uv run --locked pytest` runs all tests. The full run takes a few minutes, so run single files, such as `uv run --locked pytest tests/test_spotify.py`, while working.
+- `uv run --locked ruff check .` lints the code, and `uv run --locked ruff format .` formats it.
+- After changing dependencies in `pyproject.toml`, run `uv lock` and commit `uv.lock` with it.
 
 ## Coding Style & Naming Conventions
 
-Use four spaces for indentation, `snake_case` for functions and variables, and `UPPER_CASE` for constants. Follow the existing module boundaries when adding behavior. Keep Spotify request handling in `spotify_api.py` and terminal rendering in `ui.py`. The repository has no configured formatter or linter.
+Use four spaces for indentation, `snake_case` for functions and variables, and `UPPER_CASE` for constants. Ruff handles linting, import order, and formatting. Follow the existing module boundaries: keep Spotify requests in `spotify/` and rendering in `screens/` and `widgets/`. Use colors from `theme.py` instead of hard-coding them.
+
+Text from Spotify, such as track and playlist names, can contain square brackets. Pass `markup=False` when showing it in notifications or `Static` widgets.
 
 ## Testing Guidelines
 
-There is no checked-in automated test suite or coverage threshold. For interactive changes, run the CLI with Spotify Premium and an active playback device. Exercise the affected controls and check that track changes refresh the display. For rendering changes, include a long track or album title and check border alignment.
+Add or update tests for every behavior change. Tests run without Spotify credentials: use `httpx.MockTransport` for API responses and Textual's `run_test()` for screens and key presses. For interactive changes, also try the affected controls in the app with a Spotify Premium account and an active device when possible. For rendering changes, check long titles and narrow terminals.
 
 ## Commit & Pull Request Guidelines
 
-Use short imperative commit subjects, following examples such as `Implement search functionality with track selection`. In pull requests, summarize the behavior change, include verification steps, link related issues when available, and attach a terminal screenshot for visible UI changes.
+Use short imperative commit subjects with a type prefix, such as `feat: add playlist creation` or `fix: improve browser focus and keyboard navigation`. In pull requests, summarize the behavior change, include verification steps, link related issues when available, and attach a terminal screenshot for visible UI changes.
 
 ## Local Configuration
 
-Follow the README to configure Spotify OAuth. Match the registered redirect URI to `SPOTIFY_REDIRECT_URI` and the local callback port. Keep `.env` and `tokens.json` out of commits.
+Follow the README to create a Spotify app and set `SPOTIFY_CLIENT_ID` in the environment. The app does not load a `.env` file. The redirect URI must be exactly `http://127.0.0.1:8888/callback`. Tokens are stored in `~/.local/state/spoti-cli/`. Never commit tokens or `.env` files.
 
 ## UI Design Direction
 
